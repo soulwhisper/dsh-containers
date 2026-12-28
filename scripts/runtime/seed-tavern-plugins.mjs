@@ -2,10 +2,8 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// Tavern installs its bundled scene-image plugin into user data on first
-// install. The container builds the profile itself, so mirror that one upstream
-// step after state materialization. The installer is idempotent: an existing
-// target or a profile-installed dsh-tavern-image wins.
+// The upstream installer owns first install and upgrades of its own bundled
+// copy. A user-managed plugin or profile dependency takes precedence.
 const home = process.env.DSH_HOME ?? '/data/dsh';
 const profile = process.env.DSH_PROFILE ?? 'web';
 if (profile === 'tavern') {
@@ -21,11 +19,11 @@ if (profile === 'tavern') {
         dataRoot: join(home, 'profile-data/tavern/data'),
         profileDir: join(home, 'profiles/tavern'),
       });
-      if (result.action === 'installed') console.error(`tavern: installed bundled dsh-tavern-image ${result.version}`);
+      if (['installed', 'upgraded'].includes(result.action)) console.error(`tavern: ${result.action} bundled dsh-tavern-image ${result.version}`);
       else if (result.action === 'unavailable') console.warn(`tavern: bundled dsh-tavern-image unavailable: ${result.reason}`);
-    } catch (error) {
+    } catch {
       // Tavern itself treats a failed bundled install as non-fatal.
-      console.warn(`tavern: bundled dsh-tavern-image failed: ${error?.message ?? error}`);
+      console.warn('tavern: bundled dsh-tavern-image installation failed');
     }
   }
 }

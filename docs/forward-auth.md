@@ -1,182 +1,136 @@
 # Authentication
 
-The authentication plugin is `@soulwhisper/dsh-forward-auth`. It is a
-trusted-edge **forward-auth** adapter, not an OIDC client, password database,
-bootstrap admin or multi-user system.
+Choose where people log in: [Caddy over HTTPS](#caddy-basic_auth-as-an-edge)
+for a password, or an [identity provider](#edge-examples) for SSO and MFA.
+Both images always require `@soulwhisper/dsh-forward-auth`. There is no
+configuration switch to bypass it and no second login database inside DSH.
 
-## Model
-
-```mermaid
-flowchart LR
-    B[Browser] -->|HTTPS + IdP session| E[Verified edge]
-    E -->|Host, Origin, one subject header| P[forward-auth gate]
-    P -->|peer CIDR + allowlist| H[DSH native Connection]
-    H -->|HttpOnly native cookie| R[Application routes]
-```
-
-The edge performs login, MFA, session validation and policy. The local plugin:
-
-- accepts requests only from a real peer in
-  `DSH_FORWARD_AUTH_TRUSTED_PROXY_CIDRS`;
-- reads exactly one header named by `DSH_FORWARD_AUTH_HEADER`;
-- requires the value to match `DSH_FORWARD_AUTH_ALLOWED_SUBJECTS`;
-- rejects duplicate/missing identity, duplicate Host/Origin/Cookie and malformed
-  request headers;
-- rejects any request whose query contains a `token` parameter, including the
-  upstream DSH launch-token URL and WebSocket upgrades;
-- mints the native DSH cookie through the native Connection only after the native
-  Host/Origin fence accepts the request.
-
-There is no local password, bootstrap admin, admin/user panel, OIDC discovery,
-client secret, JWKS cache, login route or `auth-disabled` mode. Missing or broken
-configuration fails closed and leaves application routes denied.
-
-A top-level `GET`/`HEAD` document navigation from another origin is allowed
-through the native fence after the edge identity check, so a link from the
-homepage portal does not become a false 403. Only `Sec-Fetch-Site: cross-site`
-is relaxed for that navigation shape; Host, Origin, peer, and identity checks
-still apply. Cross-site `/api`, `POST`, and WebSocket requests remain denied.
+!!! warning "Single owner"
+    All allowed subjects share the same sessions, tools, files and model
+    credentials. A longer allowlist does not create separate DSH accounts.
+    Use a separate instance and storage for each independent owner.
 
 ## Configuration
 
-| Variable | Required | Meaning |
-| --- | --- | --- |
-| `DSH_FORWARD_AUTH_HEADER` | Yes | Exactly one header injected by the verified edge |
-| `DSH_FORWARD_AUTH_ALLOWED_SUBJECTS` | Yes | Comma-separated stable subjects allowed to become the shared owner |
-| `DSH_FORWARD_AUTH_TRUSTED_PROXY_CIDRS` | Yes | Concrete peer CIDRs allowed to reach the listener |
-| `DSH_FORWARD_AUTH_MAX_CONNECTION_SECONDS` | No | Positive upgrade lifetime; defaults to `900` |
+The proxy must authenticate every HTTP request and WebSocket upgrade. Remove
+client-supplied identity and authorization headers, inject exactly one trusted
+subject, preserve public Host and Origin, and forward upgrades. Allow only the
+proxy to reach the private listener. Never trust all clients on a shared bridge
+just because the proxy is on it.
 
-```text
-DSH_FORWARD_AUTH_HEADER=x-authentik-uid
-DSH_FORWARD_AUTH_ALLOWED_SUBJECTS=stable-owner-id
-DSH_FORWARD_AUTH_TRUSTED_PROXY_CIDRS=10.42.0.17/32
-DSH_FORWARD_AUTH_MAX_CONNECTION_SECONDS=900
+| Variable | How to choose it |
+| --- | --- |
+| `DSH_FORWARD_AUTH_HEADER` | Required. The single header **sent by the proxy** after authentication, not the browser's password header. |
+| `DSH_FORWARD_AUTH_ALLOWED_SUBJECTS` | Required. Comma-separated, stable owner identifiers. Use the exact authenticated username or UID, not a display name. |
+| `DSH_FORWARD_AUTH_TRUSTED_PROXY_CIDRS` | Required. Actual proxy TCP peers as explicit CIDRs. Prefer a single `/32` or `/128`. `X-Forwarded-For` does not establish trust. |
+| `DSH_FORWARD_AUTH_MAX_CONNECTION_SECONDS` | Optional. Maximum lifetime of an admitted WebSocket, in seconds. Defaults to `900`; reconnects must authenticate again. |
+
+Set `DSH_PUBLIC_URL` to the external HTTPS URL and `DSH_TRUSTED_HOSTS` to the
+public authority, including the port when nonstandard. `DSH_HOST` is a different
+value: the concrete private IP of the application container or Pod.
+
+## Caddy basic_auth as an edge
+
+Use Caddy 2.8 or newer for `basic_auth`. Generate the bcrypt hash interactively
+with `caddy hash-password` and supply it to **Caddy only** as
+`DSH_PASSWORD_HASH` through a protected runtime environment file. Do not put
+the plaintext password, the verifier or Cloudflare credentials in the image,
+application environment or repository.
+
+This example assumes Caddy has `172.30.80.2` on the private Compose network,
+Web listens on `172.30.80.3`, and the owner signs in as `owner`:
+
+```caddyfile
+dsh.example.net {
+    basic_auth {
+        owner {$DSH_PASSWORD_HASH}
+    }
+    reverse_proxy 172.30.80.3:3080 {
+        header_up -Authorization
+        header_up -X-Authentik-*
+        header_up -Remote-User
+        header_up X-Dsh-User {http.auth.user.id}
+    }
+}
 ```
 
-Authentik commonly injects `x-authentik-uid`. Authelia can inject `Remote-User`;
-use its exact deployed header name and a stable subject. Do not use email or
-display name as the subject allowlist. The header name is configurable; no
-provider-specific callback or path is assumed.
-
-The edge must remove client-supplied identity headers, set exactly one configured
-header, preserve public Host/Origin, and forward WebSocket upgrades. Restrict the
-DSH listener so only the edge can connect, in addition to the plugin's CIDR check.
-
-## First start
-
-Forward-auth has no OIDC first-run problem:
-
-- no discovery, client registration or client-secret fetch is needed;
-- the plugin validates only local configuration;
-- the first request through the configured edge is admitted after the header
-  check;
-- if the edge is not ready, requests are denied; there is no password page or
-  fallback path.
-
-The plugin starts and logs `waiting-for-edge`; application data remains denied
-until a verified edge identity arrives. Direct access is never allowed.
-
-## Status logs
-
-Status lines are fixed and contain no subject, cookie, token or header value:
+Set these values on the **application** side:
 
 ```text
-forward-auth: starting mode=forward-auth header=x-authentik-uid subjects=1 trustedProxyCidrs=1
-forward-auth: state=waiting-for-edge provider=external verifiedIdentity=no
-forward-auth: state=ready gate=required; waiting-for-edge
-forward-auth: state=active provider=external verifiedIdentity=yes
-forward-auth: state=waiting-for-edge reason=missing-identity; edge/provider has not injected a subject; direct access remains denied
-forward-auth: state=degraded reason=untrusted-peer; request did not come from a trusted edge peer; direct access remains denied
-forward-auth: state=broken reason=configuration
-forward-auth: state=broken reason=webserver-contract
-forward-auth: state=broken reason=connection-contract
-forward-auth: state=broken reason=native-cookie
-forward-auth: state=broken reason=readiness
-forward-auth: state=stopped
+DSH_HOST=172.30.80.3
+DSH_PUBLIC_URL=https://dsh.example.net
+DSH_TRUSTED_HOSTS=dsh.example.net
+DSH_FORWARD_AUTH_HEADER=X-Dsh-User
+DSH_FORWARD_AUTH_ALLOWED_SUBJECTS=owner
+DSH_FORWARD_AUTH_TRUSTED_PROXY_CIDRS=172.30.80.2/32
 ```
 
-Denial lines are rate-limited per reason. “Provider not ready” cannot be observed
-directly by DSH; `missing-identity` means the edge did not inject the configured
-header, which is the expected symptom of an edge/provider that is not ready or a
-request that bypassed it. Configuration/native-contract failures are reported as
-`state=broken` and fail closed.
-
-The upstream DSH startup URL can still contain a launch token in stdout. Treat
-container logs as sensitive; the gate rejects that URL as an authentication path,
-but log access itself must be restricted.
+For Tavern use its own hostname and backend (`172.30.80.4` in the example).
+The [Compose file](deploy.md#docker-compose) maps `DSH_TAVERN_*` inputs to
+these same container variables. When Caddy runs on the host, the TCP peer may
+be the bridge gateway. Restrict which host processes can connect to the backend;
+a gateway address alone cannot distinguish Caddy from another local process.
 
 ## Edge examples
 
-### Authentik
+| Edge | `DSH_FORWARD_AUTH_HEADER` | Allowlist entry |
+| --- | --- | --- |
+| Authentik | `x-authentik-uid` | Stable UID returned by the outpost |
+| Authelia | `Remote-User` | Stable username from the authorization response |
 
-```text
-DSH_FORWARD_AUTH_HEADER=x-authentik-uid
-DSH_FORWARD_AUTH_ALLOWED_SUBJECTS=<stable Authentik UID>
-DSH_FORWARD_AUTH_TRUSTED_PROXY_CIDRS=<edge Pod CIDR>
-```
+Check the actual authorization response before choosing a header. The proxy
+must overwrite, not append to, anything supplied by the client. An identity
+provider outage must prevent access, not pass through an anonymous request.
+The image does not perform OIDC discovery or need an IdP client secret.
 
-The edge's ext-auth response must forward exactly one `x-authentik-uid`. Do not
-trust client-supplied `x-authentik-*` headers.
+## What the gate checks
 
-### Authelia
+The patched Host runs the gate before HTTP request hooks, route dispatch and
+WebSocket upgrades. It rejects untrusted peers, missing or duplicate identity,
+malformed subjects, duplicate Host/Origin/Cookie headers and every `token`
+query parameter. This includes assets, the native manager and the authenticated
+Tavern source archive. A valid browser cookie cannot substitute for edge proof.
 
-```text
-DSH_FORWARD_AUTH_HEADER=Remote-User
-DSH_FORWARD_AUTH_ALLOWED_SUBJECTS=<stable Authelia username>
-DSH_FORWARD_AUTH_TRUSTED_PROXY_CIDRS=<edge Pod CIDR>
-```
+The native `connection.authentication` provider recognizes only the verified
+headers **and** matching socket. It returns the instance's owner `Peer` without
+issuing a browser credential. Host and Origin checks still apply. For a
+cross-site link to `/`, only the `Sec-Fetch-Site` check for a top-level
+`GET`/`HEAD` document navigation is relaxed. Cross-site API requests, `POST`
+and upgrades do not receive that exception.
 
-Verify the deployed Authelia forward-auth response header and make usernames
-stable. If the edge cannot provide a stable subject, terminate at a different
-trusted edge; do not fall back to email or a local password.
+## Status logs
+
+Use `state` and `reason` to decide what to inspect. The gate reports fixed
+categories and suppresses repeated denials. It does not log the supplied
+subject, password, cookie or token. Treat other container logs as sensitive.
+
+| Observation | What to check |
+| --- | --- |
+| `waiting-for-edge` or `ready` | No verified request has been seen yet. Use the clean public HTTPS URL, not a launcher URL. |
+| `active` | A verified request reached DSH. This is not a continuous check of the identity provider. |
+| `degraded` | A request was denied after earlier success. Inspect its reason; the next verified request reports recovery. |
+| `missing-identity` / `duplicate-identity` | Check the configured header on both HTTP and WebSocket upstream requests. Set it once, after authentication. |
+| `unknown-subject` / `invalid-subject` | Compare the stable identifier with the allowlist without printing it into logs. |
+| `untrusted-peer` | Check the actual TCP source after proxying or NAT. Do not widen the CIDR to the client network. |
+| `native-fence` | Compare the public authority, Host and Origin with the configured URL and trusted hosts. |
+| `upstream-token` | Remove the token query parameter; native login and QR pairing are disabled. |
+| `broken` | Check the reason: configuration, native or source contract, gate registration or readiness. Restore the reviewed image and profile rather than bypassing the gate. |
 
 ## Readiness
 
-Readiness is local only:
+Run this inside the application container or Pod:
 
 ```bash
 node /opt/dsh/scripts/readiness.mjs
 ```
 
-It connects to `/tmp/dsh-forward-auth-ready.sock` and succeeds only after the
-startup audit and while the gate is registered. It does not prove the edge, IdP,
-model provider or sandbox works.
+It checks `/tmp/dsh-forward-auth-ready.sock` after the startup audit, while
+the gate is registered and the Host is bound. It does **not** test external
+TLS, login, model access or the agent sandbox. There is no anonymous HTTP
+health endpoint.
 
-## Single owner
-
-All admitted subjects are the same DSH owner and share files, tools, model
-credentials and history. This is not multi-user isolation. A single DSH instance
-has no per-user session ownership; use one instance per mutually untrusted owner
-if isolation is required.
-
-## Caddy basic_auth as an edge
-
-A generic user/password login belongs at a trusted edge, not in the DSH image.
-Caddy 2.8.0 or newer can be that edge when it terminates TLS, enforces
-`basic_auth`, and injects the configured subject header. Caddy 2.7 and older
-use the legacy `basicauth` directive. This is single-owner HTTP Basic auth: it
-is not multi-user isolation, MFA or a replacement for Authentik/Tailscale.
-
-```caddyfile
-dsh.example.net {
-    basic_auth {
-        owner $2a$14$<bcrypt-hash>
-    }
-    reverse_proxy 172.30.80.3:3080 {
-        header_up Host {host}
-        header_up X-Authentik-Uid {http.auth.user.id}
-    }
-}
-```
-
-Set `DSH_FORWARD_AUTH_HEADER=x-authentik-uid`,
-`DSH_FORWARD_AUTH_ALLOWED_SUBJECTS=owner`, and
-`DSH_FORWARD_AUTH_TRUSTED_PROXY_CIDRS` to the CIDR that actually contains
-Caddy's peer address (`127.0.0.1/32` only if DSH and Caddy truly share loopback,
-otherwise the bridge/edge address). `header_up` must overwrite, not append, any
-client-supplied identity header. Exact proxy semantics vary by Caddy version;
-inspect the upstream request before exposing the listener.
-
-Do not add a local password file, login page, query token or fallback route to
-the DSH image. If the Caddy edge cannot provide a stable subject or is not the
-only network peer, use Authentik or another verified forward-auth edge.
+Verify the public URL separately. With Caddy, missing and incorrect passwords
+must return `401` even with a forged subject header. With SSO, an unauthenticated
+request must be challenged or redirected by the edge. After login, confirm the
+page loads and the WebSocket upgrades (`101`). A `403` from the gate means the
+request was rejected. A missing or failed gate denies dispatch (`503`).

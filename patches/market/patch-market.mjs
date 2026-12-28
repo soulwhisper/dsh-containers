@@ -1,18 +1,19 @@
 // Applies a bounded patch to dshmarket (MIT); see NOTICE and its bundled LICENSE.
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const version = '1.73.12';
-const originalHash = '3c7a9717144a1b50c3196e640b7bff0673c84862ba411067e1a3501d5ed2f2fb';
-const patchedHash = '1bdecdc5fb6e52933f848c6107c177636951fbdee04d8fc51e22b4df9cff80b9';
+const version = '1.89.1';
+const originalHash = '8d160987ddea92d0ee3bb2f7b63a7cbe986d979d9113dae725dcbb5d14f6de01';
+const patchedHash = 'e50ad4b5223d235ef92b293f15fb5dddccedb0c17438ba14e4c545783692ffb4';
 const original = `            host.effect(() => {
                 const restoreTrustedHosts = useTrustedHosts(ctx);
                 const disposeRoutes = mountMarketRoutes(host, resolved, undefined, agentsLookupOf(ctx));
                 return () => {
-                    disposeRoutes();
+                    const routesDisposed = disposeRoutes();
                     restoreTrustedHosts();
+                    return routesDisposed;
                 };
             }, 'dsh-market: http routes');`;
 const replacement = `            host.effect(() => {
@@ -21,8 +22,9 @@ const replacement = `            host.effect(() => {
                 const restoreTrustedHosts = useTrustedHosts(ctx);
                 const disposeRoutes = mountMarketRoutes(host, resolved, runtime, agentsLookupOf(ctx));
                 return async () => {
-                    disposeRoutes();
+                    const routesDisposed = disposeRoutes();
                     restoreTrustedHosts();
+                    await routesDisposed;
                     await runtime.dispose();
                 };
             }, 'dsh-market: managed Web routes');`;
@@ -42,7 +44,9 @@ export async function patchMarket(directory) {
   }
   const patched = source.replace(original, replacement);
   if (digest(patched) !== patchedHash) throw new Error('Managed market patch identity mismatch');
-  await writeFile(path, patched);
+  // Leave the hardlinked store and Tavern's unmodified Market intact.
+  await writeFile(`${path}.dsh-patch`, patched, { flag: 'wx' });
+  await rename(`${path}.dsh-patch`, path);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

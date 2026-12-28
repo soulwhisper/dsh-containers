@@ -1,11 +1,11 @@
-# Application-side example only. The verified edge performs OIDC/MFA,
-# strips client identity headers and sets exactly one verified subject header.
-# This file publishes no host port and does not configure the edge.
+# Application only: set the selected image to its verified index digest in .env.
+# The HTTPS proxy authenticates via SSO or Basic Auth, removes client credentials
+# and overwrites the identity header. Keep the backend port private.
 name: dsh
 
 services:
   web:
-    image: ${DSH_WEB_IMAGE:-ghcr.io/soulwhisper/dsh-web:0.2.2-rc.1-r2}
+    image: ${DSH_WEB_IMAGE:-ghcr.io/soulwhisper/dsh-web:0.4.0-rc.1-r1}
     container_name: dsh-web
     restart: unless-stopped
     user: "1000:1000"
@@ -38,7 +38,7 @@ services:
 
   tavern:
     profiles: [tavern]
-    image: ${DSH_TAVERN_IMAGE:-ghcr.io/soulwhisper/dsh-tavern:3.2}
+    image: ${DSH_TAVERN_IMAGE:-ghcr.io/soulwhisper/dsh-tavern:3.7-preview.98203e50}
     container_name: dsh-tavern
     restart: unless-stopped
     user: "1000:1000"

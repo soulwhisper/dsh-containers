@@ -12,7 +12,7 @@ readiness and plugin changes. The authoritative path table is in
 | Upgrade | Stop the old instance, snapshot `/data` and `/workspace`, start the new pinned digest |
 | State migration | Start once with `DSH_STATE_MIGRATION=apply` when the marker requires it |
 | Rollback | Restore both snapshots, restore the previous edge/TLS config, run the old digest |
-| Backup | Capture `/data/dsh`, `/data/home` and `/workspace` at one consistent point |
+| Backup | Capture `/data` (including `/data/memory`) and `/workspace` at one consistent point |
 | Readiness | Run `node /opt/dsh/scripts/readiness.mjs` inside the container or Pod |
 
 ## First boot
@@ -52,8 +52,8 @@ afterwards and may override them.
   General → Upload Session Log when using the official model API** if you want
   the upload; the switch persists an override in the active profile.
 - **Model credential onboarding is opt-in by default.** API-key providers and
-  model settings remain available. This is not the Authentik/forward-auth edge:
-  keep the forward-auth gate enabled; it is the access-control boundary.
+  model settings remain available. This is separate from the HTTPS edge:
+  both IdP and Caddy password access require the same forward-auth gate.
 - **Skill roots are native by default.** The preset providers discover
   `<workspace>/.dsh/skills`, `<workspace>/.agents/skills`, `$DSH_HOME/skills`
   and `$DSH_AGENTS_HOME/skills`. `DSH_SKILL_DIRS` is optional and adds extra
@@ -99,12 +99,11 @@ It is a convenience for immediate rollback while the migration is supervised.
 Treat it as best-effort: the snapshot from step 2 is the authoritative rollback
 path. Upgrades remain manual and supervised.
 
-This distribution does not migrate removed Tavern ecosystem packages:
-`dsh-tavern-wrongbook`, `dsh-tavern-knock-knock` and `narrative-anchor` can
-remain in an existing profile because it is merged, not rebuilt. Start from a
-clean `/data/dsh` profile to get the native 3.2 bundle set. This discards
-sessions, credentials and Tavern data in `/data/dsh`; keep the step 2 snapshot
-and move the old profile aside rather than deleting it.
+Migration merges the existing profile. It does not uninstall extra Tavern
+packages or turn an existing profile into a clean seed. To start with only the
+native Tavern bundles, use fresh volumes and retain the old volumes offline.
+Sessions, credentials and Tavern data on the old volumes do not transfer
+automatically.
 
 If migration fails, do not start DSH or retry blindly. Restore the pre-upgrade
 `/data` and `/workspace` snapshots into separate volumes. Do not attach the old
@@ -119,9 +118,9 @@ overrides. Choose the narrowest recovery that keeps the data you need.
 | Symptom | Recovery | Data impact |
 | --- | --- | --- |
 | `/opt/dsh` runtime, seed or `distribution.patch.yml` is shadowed by a volume | Inspect the container/Pod mounts; remove the incorrect mount and recreate. Never mount over `/opt/dsh`. | None |
-| Wrong `/data` volume is mounted | Mount the correct volume; if it is empty, the image seeds fresh state. | Correct volume: none; empty volume: all durable state lost |
+| Wrong `/data` volume is mounted | Stop the instance and attach the matching `/data` and `/workspace` volumes. | An empty volume seeds a new home. It does not erase the original volume. |
 | Profile or `pnpm-workspace.yaml` was edited, or forward-auth was removed with `dsh plugin` | Restore `/data` and `/workspace` from a pre-change snapshot. Tavern may restore its managed manifest on restart; Web does not, so do not rely on a same-image restart. | None with snapshot; deleting `/data/dsh` loses sessions, credentials and Tavern data |
-| Only the profile directory is deleted | Do not assume it re-seeds: Web unchanged state does not rebuild a missing profile. Restore the snapshot or use a fresh `/data` volume. | Snapshot: none; fresh volume: all durable state lost |
+| Only the profile directory is deleted | Web does not rebuild a missing profile on a normal restart. Restore the matching snapshots. | A new home will not recover existing sessions or credentials. |
 | A new image requires a state migration | Start the new digest once with `DSH_STATE_MIGRATION=apply` after stopping the old instance and snapshotting `/data` and `/workspace`. | None with snapshot; migration makes a local rollback copy under `/backups` |
 | Readiness fails or all routes return 503 after plugin changes | Check the active profile for `@soulwhisper/dsh-forward-auth`; the gate fails closed when it is absent. Restore state as above. | Depends on recovery |
 
@@ -145,9 +144,9 @@ the forward-auth plugin has no local password and cannot decrypt them.
 
 ## Backup and restore
 
-Back up `/data/dsh`, `/data/home` and `/workspace`; exclude `/cache`, `/logs`,
-`/backups` and `/tmp`; encrypt the result; restore all three together. Use a
-filesystem snapshot or stop DSH before tar/rsync. See
+Capture `/data/dsh`, `/data/home`, `/data/memory` and `/workspace` together.
+Exclude `/cache`, `/logs`, `/backups` and `/tmp`. Encrypt the backup and restore
+all four roots together. Use a consistent snapshot or stop DSH before tar/rsync. See
 [State and backup](data-layout.md) for the full table and capacity guidance.
 
 !!! warning "Backups are sensitive"
@@ -164,9 +163,9 @@ cache after confirming the new instance boots; retain logs only under your
 sensitive-data policy.
 
 `/logs` and `/backups` are separate from `/data` so a full `/data` snapshot does
-not silently include diagnostics or rollback credentials. A Pod using emptyDir
-for either root loses them on restart; that is acceptable for cache/backup
-scratch but not for logs you need to retain.
+not silently include diagnostics or rollback credentials. An `emptyDir`
+survives a container restart in the same Pod, but not removal or replacement of
+the Pod. Retain any required logs separately.
 
 ## Readiness and health
 
@@ -183,18 +182,19 @@ or agent sandbox.
 
 ## Plugin updates
 
-Distribution-owned DSH, forward-auth, guard patches, the market and the bundled
-Mnemon CLI at `/usr/local/bin/mnemon` change through reviewed source/lock
-updates and a rebuilt image. Bundled Web profile plugins (`dsh-context`,
-`dsh-mnemon`, automation, IM, sidebar, SSH and session-manager) are installed as writable profile
-packages, so the native manager and each plugin's own Check versions path can
-update them. Removals persist across normal starts and runtime use; an explicit
-`DSH_STATE_MIGRATION=apply` run re-adds the seed's bundled plugins. A plugin
-update can be newer than the pinned Mnemon CLI: the CLI is image-owned, is
-replaced only by a rebuilt image, and its own Check versions entry cannot write
-the read-only image path. The market and forward-auth are runtime links, not
-profile packages. Tavern core requires its pinned custom workspace recipe;
-runtime `plugin add` of the core is not supported.
+- **Web:** the initial plugins in `docker/web/profile/bundles.json` are writable
+  profile packages. Update or remove them with the native manager. A normal
+  restart preserves removal; an explicit profile migration can add seed packages
+  again. Market is a runtime link, not a writable package. Its profile entry
+  can be removed without deleting the image's copy.
+- **Mnemon:** the plugin can update independently of `/usr/local/bin/mnemon`.
+  The CLI is image-owned. Its update check cannot write the read-only image.
+  Back up `/data/memory` independently of the plugin package.
+- **Tavern:** the native bundle set belongs to the pinned workspace. Startup
+  restores managed entries and links. Update the image rather than running
+  `dsh plugin add` for Tavern core.
+- **Both images:** DSH, forward-auth and the admission patches change only
+  through a reviewed image build. Do not remove or replace the required gate.
 
 Changing an image tag does not approve a state migration, update a community
 plugin or prove compatibility. Startup installs nothing.

@@ -15,28 +15,16 @@
     },
     {
       "customType": "regex",
-      "description": "Web DSH version pinned in versions.json",
+      "description": "Track the pinned Tavern main commit; the image build checks DSH compatibility",
       "managerFilePatterns": [
         "/(^|/)versions\\.json$/"
       ],
       "matchStrings": [
-        "\"webDsh\": \\{\\s*\"version\": \"(?<currentValue>[^\"]+)\""
-      ],
-      "depNameTemplate": "@deepseek-ai/dsh",
-      "datasourceTemplate": "npm"
-    },
-    {
-      "customType": "regex",
-      "description": "Tavern upstream tag pinned in versions.json",
-      "managerFilePatterns": [
-        "/(^|/)versions\\.json$/"
-      ],
-      "matchStrings": [
-        "\"upstreamTag\": \"(?<currentValue>[^\"]+)\""
+        "\"branch\": \"(?<currentValue>main)\",\\s*\"commit\": \"(?<currentDigest>[a-f0-9]{40})\""
       ],
       "depNameTemplate": "flizzywine/dsh-tavern",
-      "datasourceTemplate": "github-tags",
-      "versioningTemplate": "semver-coerced"
+      "packageNameTemplate": "https://github.com/flizzywine/dsh-tavern",
+      "datasourceTemplate": "git-refs"
     },
     {
       "customType": "regex",

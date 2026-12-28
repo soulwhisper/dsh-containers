@@ -45,10 +45,11 @@ function isTopLevelNavigation(request) {
 // call. The edge has already authenticated it; keep the Host/Origin and
 // identity checks, and keep cross-site API/upgrade rejection intact.
 function withoutCrossSiteNavigation(request, kind) {
-  if (kind !== 'http' || !isTopLevelNavigation(request)) return request;
+  if (kind !== 'http' || request.headers['sec-fetch-site'] !== 'cross-site'
+    || !/^\/(?:\?|$)/u.test(request.url) || !isTopLevelNavigation(request)) return request;
   const headers = { ...request.headers };
   delete headers['sec-fetch-site'];
-  return { ...request, headers };
+  return { headers, socket: request.socket, method: request.method, url: request.url };
 }
 export function configuration(env = process.env) {
   const header = headerName(env.DSH_FORWARD_AUTH_HEADER);
@@ -107,36 +108,6 @@ export function identityFailure(request, config) {
 export function externalIdentity(request, config) {
   return identityFailure(request, config) === undefined;
 }
-function nativeCookie(connection, request) {
-  let status;
-  let cookies;
-  let ended = false;
-  const authenticated = new URL(connection.authenticatedUrl('http://dsh.invalid/'));
-  if (authenticated.pathname !== '/' || !authenticated.search) throw new Error('forward-auth: native authenticated URL contract mismatch');
-  const capture = {
-    writeHead(code, headers = {}) {
-      if (status !== undefined) throw new Error('forward-auth: repeated native response');
-      status = code;
-      cookies = headers['set-cookie'];
-    },
-    end() { ended = true; },
-  };
-  const result = connection.authorizeIndex({ method: 'GET', url: authenticated.pathname + authenticated.search, headers: request.headers }, capture);
-  if (result !== false || status !== 303 || !ended || typeof cookies !== 'string' || /[\r\n]/.test(cookies) || !cookies.includes('=')) throw new Error('forward-auth: native cookie exchange contract mismatch');
-  const pair = cookies.split(';', 1)[0];
-  const name = pair.slice(0, pair.indexOf('='));
-  const previous = request.headers.cookie;
-  if (previous !== undefined && typeof previous !== 'string') throw new Error('forward-auth: invalid Cookie representation');
-  const kept = (previous ?? '').split(';').map(value => value.trim()).filter(value => value && value.slice(0, value.indexOf('=')) !== name);
-  kept.push(pair);
-  request.headers.cookie = kept.join('; ');
-  if (connection.requestRejection(request) !== undefined) throw new Error('forward-auth: native cookie admission failed');
-  return cookies;
-}
-function appendCookie(response, cookie) {
-  // appendHeader preserves other Set-Cookie values without comma folding.
-  response.appendHeader('set-cookie', cookie);
-}
 function reject(target, kind, status) {
   if (kind === 'http') {
     target.writeHead(status, { 'cache-control': 'no-store', 'connection': 'close', 'content-type': 'text/plain; charset=utf-8' });
@@ -147,8 +118,17 @@ function reject(target, kind, status) {
   return false;
 }
 export function createAdmission(connection, config, { setTimer = setTimeout, clearTimer = clearTimeout, report = () => {} } = {}) {
-  for (const method of ['requestRejection', 'authorizeIndex', 'authenticatedUrl']) if (typeof connection?.[method] !== 'function') throw new Error(`forward-auth: missing native Connection.${method}`);
+  const peer = connection.createPeer({ principal: { kind: 'owner' } });
+  // Connection re-wraps the request for route admission. Only the original
+  // header object and TCP socket survive; neither alone proves edge identity.
+  const verified = new WeakMap();
+  const navigation = new WeakMap();
   let disposed = false;
+  const unregister = connection.authentication.register({
+    authenticate({ headers, socket }) {
+      return !disposed && socket && verified.get(headers) === socket ? peer : undefined;
+    },
+  });
   let active = false;
   const sockets = new Map();
   const notify = event => { try { report(event); } catch { /* status reporting must not affect admission */ } };
@@ -161,30 +141,17 @@ export function createAdmission(connection, config, { setTimer = setTimeout, cle
     const failure = identityFailure(request, config);
     if (failure) return deny(failure, target, kind);
     const trustRequest = withoutCrossSiteNavigation(request, kind);
-    let rejection;
+    verified.set(trustRequest.headers, request.socket);
     try {
-      rejection = connection.requestRejection(trustRequest);
-    } catch (error) {
-      notify({ type: 'broken', reason: 'native-rejection' });
-      throw error;
-    }
-    if (rejection !== undefined && rejection !== 401 && rejection !== 403) {
-      notify({ type: 'broken', reason: 'native-rejection-contract' });
-      throw new Error('forward-auth: native rejection contract mismatch');
-    }
-    if (rejection === 403) return deny('native-fence', target, kind);
-    let cookie;
-    try {
-      // Only synthesize an internal root GET after the native Host/Origin fence accepted.
-      cookie = rejection === 401 ? nativeCookie(connection, trustRequest) : undefined;
-      // The WebServer dispatches the original request, not the navigation copy.
-      // Keep its sec-fetch-site for downstream API checks, but carry the admitted
-      // cookie so the pinned frontend sees the same session.
-      if (cookie && trustRequest !== request) request.headers.cookie = trustRequest.headers.cookie;
-      if (kind === 'http' && cookie) appendCookie(target, cookie);
+      // Require our own Peer, not a successful decision by a different
+      // provider. Anonymous routes and pre-route handlers need this check too.
+      if (connection.admit(trustRequest).peer !== peer) {
+        verified.delete(trustRequest.headers);
+        return deny('native-fence', target, kind);
+      }
+      if (trustRequest !== request) navigation.set(request, trustRequest.headers);
       if (kind === 'upgrade' && !sockets.has(target)) {
-        // The handshake owner retains all framing/Set-Cookie behavior. The internally
-        // admitted credential is request-local; a clean HTTP request persists it.
+        // A long-lived stream must periodically repeat edge authentication.
         const timer = setTimer(() => target.destroy(), config.maxConnectionMilliseconds);
         timer.unref?.();
         const cleanup = () => { clearTimer(timer); sockets.delete(target); };
@@ -192,7 +159,8 @@ export function createAdmission(connection, config, { setTimer = setTimeout, cle
         target.once('close', cleanup);
       }
     } catch (error) {
-      notify({ type: 'broken', reason: 'native-cookie' });
+      verified.delete(trustRequest.headers);
+      notify({ type: 'broken', reason: 'native-rejection' });
       throw error;
     }
     if (!active) {
@@ -203,11 +171,14 @@ export function createAdmission(connection, config, { setTimer = setTimeout, cle
   }
   return {
     http: (request, response) => admit('http', request, response),
+    authorizationHeaders: request => navigation.get(request) ?? request.headers,
     upgrade: (request, socket) => admit('upgrade', request, socket),
     dispose() {
       if (disposed) return;
       disposed = true;
       for (const [socket, cleanup] of sockets) { cleanup(); socket.off('close', cleanup); socket.destroy(); }
+      unregister();
+      return peer.dispose();
     },
   };
 }

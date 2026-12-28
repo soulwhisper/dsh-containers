@@ -3,7 +3,7 @@ area/dsh:
   - changed-files:
       - any-glob-to-any-file:
           - "versions.json"
-          - "docker/runtime/**"
+          - "docker/*/runtime/**"
           - "README.md"
           - "README.zh-CN.md"
 area/patches:
@@ -26,6 +26,7 @@ area/docs:
   - changed-files:
       - any-glob-to-any-file:
           - "docs/**"
+          - "README*.md"
           - "NOTICE"
           - "LICENSE"
 area/deploy:

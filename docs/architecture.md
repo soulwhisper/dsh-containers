@@ -1,106 +1,82 @@
 # Architecture
 
-This page explains what is inside each image, how a request crosses the trust
-boundary, and which repository changes are allowed to affect which upstream.
+The distribution packages two browser applications on one reviewed DSH line.
+It shares authentication and state-handling code, not a running process,
+profile, volume, or final Docker stage. The edge authenticates users; DSH owns
+their workspace and model access. There is no separate account service.
 
 ## Images and profiles
 
-| Image | Release tag | Profile | Purpose |
-| --- | --- | --- | --- |
-| `ghcr.io/soulwhisper/dsh-web:0.2.2-rc.1-r2` | `web-0.2.2-rc.1-r2` | DSH Web rc, `dshmarket`, `dsh-context`, `dsh-mnemon`, automation/IM/sidebar/SSH/session-manager, required forward-auth | General DSH Web with owner-approved community plugins |
-| `ghcr.io/soulwhisper/dsh-tavern:3.2` | `tavern-3.2` | Custom Tavern workspace, forward-auth, native bundles | Dedicated Tavern instance |
+| Decision | Web | Tavern |
+| --- | --- | --- |
+| Intended use | General DSH workspace with Market and owner-managed plugins | Dedicated workspace for the native Tavern bundles |
+| Source revision | DSH release plus a distribution revision | Reviewed commit on `flizzywine/dsh-tavern` `main` compatible with the shared DSH 0.4 CLI |
+| Dependency resolution | Exact direct plugin pins, build-resolved dependency tree | Committed runtime and profile locks, plus the upstream workspace lock |
+| Owner changes | Remove or update Web plugins and edit seeded skills | Manager protects the native bundles; startup restores missing managed entries and links |
+| Image-specific assets | Mnemon CLI, Caveman skill and RTK OSS | Tavern source, scene-image installer, asset library, stage and TTS |
 
-Both images use Node 24/glibc, UID/GID `1000:1000`, `tini`, a read-only root
-filesystem, and a native DSH listener on port `3080`. They are built natively for
-`linux/amd64` and `linux/arm64`; there is no QEMU path. Each final image has its
-own Dockerfile (`web.Dockerfile` / `tavern.Dockerfile`), own runtime closure and
-own final application base; the two recipes do not inherit one another.
-
-The Tavern image additionally retains the complete modified Tavern source at
-`/opt/apps/dsh-tavern` and an authenticated corresponding-source archive at
-`/opt/dsh/source/tavern.tar.gz`. The archive contains Tavern source plus the
-distribution build inputs, not installed dependencies or user data. See
-[Corresponding source](source-build.md).
+The image names are `ghcr.io/soulwhisper/dsh-web` and
+`ghcr.io/soulwhisper/dsh-tavern`. `versions.json` selects the source revisions
+and independent release tags. A preview suffix identifies the upstream commit,
+not a release of the same base version. Release builds test native amd64 and
+arm64 artifacts before assembling a multi-architecture index. Deploy its digest.
 
 ## Trust path
 
 ```mermaid
-flowchart LR
-    B[Browser] -->|HTTPS + IdP session| E[Verified edge<br/>OIDC / MFA / policy]
-    E -->|preserved Host and Origin<br/>exactly one subject header| D[DSH native listener]
-    D --> G[forward-auth required gate]
-    G --> R[DSH routes, assets,<br/>source download and manager]
-    D -->|shared owner| S[Sessions, files,<br/>credentials, models]
+flowchart TD
+    B[Browser] -->|HTTPS or WSS| E[SSO or Basic Auth proxy]
+    E -->|Private connection| G[Required Host gate]
+    G -->|Verified peer and subject| N[Native Host and Origin checks]
+    G -->|Missing or invalid proof| X[Denied]
+    N -->|Owner Peer| A[DSH routes and WebSockets]
+    N -->|Rejected| X
 ```
 
-The edge performs OAuth/OIDC login, MFA, session validation and access policy.
-It must remove client-supplied identity headers and inject exactly one configured
-subject header.
+The edge removes client identity headers and injects exactly one verified
+subject. Password authentication ends at the proxy: do not forward the browser's
+`Authorization` header. Restrict the private listener to that proxy even when
+its address is in the gate's allowlist.
 
-The local plugin enforces the real TCP peer CIDR and identity header on every
-HTTP request and WebSocket upgrade. It covers static assets, source downloads and
-the native manager. A clean authenticated index request exchanges a native
-`HttpOnly; SameSite=Strict` cookie inside the process; no launch token is returned
-in a URL.
+The patched Host calls the gate before HTTP request hooks or upgrade dispatch.
+The gate uses the actual TCP peer, not `X-Forwarded-For`. The native
+`connection.authentication` provider recognizes the verified request's headers
+and socket; it does not issue a reusable browser login. Missing or broken
+admission denies access. See [authentication](forward-auth.md) and
+[why the Host is patched](patches.md#host-gate-and-boot-policy).
 
-The gate is mandatory. If the plugin is missing, unloaded or fails validation,
-the Host has no unguarded route. The edge must still restrict network reachability
-to the listener; the CIDR allowlist is a second layer, not a replacement for
-network policy. See [Authentication](forward-auth.md).
+## Repository map
 
-## Repository boundaries
+| Path | Responsibility |
+| --- | --- |
+| `versions.json` | Shared DSH, Node and package manager pins; separate image versions, release tags and upstream hashes |
+| `docker/web/` | `Dockerfile`, `runtime/`, `profile/` and optional `skills/`; `profile/bundles.json` owns initial plugin versions |
+| `docker/tavern/` | `Dockerfile`, `runtime/` and `profile/`, including both generated locks |
+| `docker/distribution.patch.yml` | Shared launcher settings, distinct from an owner's writable patch |
+| `plugins/forward-auth/` | Admission, owner provider, readiness and authenticated source route |
+| `patches/{dsh,market,tavern}/` | Build-time patching and exact upstream checks |
+| `scripts/build/` | Generate the seed, stabilize immutable links and link the Tavern workspace |
+| `scripts/runtime/` | Start DSH, materialize state, normalize lock links, seed scene images and check readiness |
+| `scripts/ci/`, `test/` | Native field and image probes, and local regression tests |
+| `scripts/release/`, `.github/workflows/` | Release metadata and verification, build orchestration and publication |
+| `deploy/` | Application-side Compose and Kubernetes examples; no proxy or identity service |
+| `docs/`, `.agents/skills/dsh-maintainer/` | Operator guides and repository maintenance rules, separate from user skills |
 
-The repository is deliberately split so an upstream break stays local to one
-surface.
+`docker/plugins` is a checkout symlink to `../plugins`. It lets both runtime
+manifests resolve `file:../../plugins/forward-auth` without copying plugin code.
+The build context is always the repository root. `node scripts/verify.mjs` and
+`node scripts/smoke.mjs IMAGE ...` are the public checks; only selected build
+and startup scripts are installed in `/opt/dsh/scripts/`.
 
-| Path | Owns | A break stays local to |
-| --- | --- | --- |
-| `patches/dsh/` | Host gate, startup audit, manager policy | DSH host/manager/app-boot files and exact anchors |
-| `patches/market/` | Market-to-native-manager bridge | dshmarket artifact and one anchor |
-| `patches/tavern/` | Tavern route/theme verification and upstream installer font helper | Tavern route/theme sources; route and theme hashes |
-| `plugins/forward-auth/` | Own authentication plugin, notices, native Connection exchange | This package's API contract and DSH Connection APIs |
-| `docker/` | Independent Web/Tavern Dockerfiles, runtime closures and profile workspaces; only Tavern has a committed lock | Build graph, Node/native ABI, pnpm lock format |
-| `scripts/` | Build, state migration, readiness and verification | Maintenance tooling; not a separate runtime |
-| `test/` | Behavioral and packaging regressions | Test harness only |
-| `docs/` | Durable contracts, plans and source/license text | Documentation and compliance wording |
-| `deploy/` | Compose/Kubernetes application examples | Example topology; the real edge and IdP remain external |
-| `.github/` | CI, release, labels and review policy | Automation permissions and release route |
+## What changes at startup
 
-The Docker build context is the repository root, but final images receive only
-the explicit `distribution-source` payload. Test, smoke, deploy, CI and general
-documentation trees are not copied into either image.
+Both images run as `1000:1000` with a read-only root. The image keeps an
+immutable runtime and seed under `/opt/dsh`. The entrypoint prepares a writable
+profile under `/data/dsh` and starts one process bound to one private IP. It
+never downloads dependencies at boot. An ordinary restart is not a reset.
 
-## Filesystem map
-
-| Area | Examples | Nature |
-| --- | --- | --- |
-| Immutable image | `/opt/dsh/runtime`, `/opt/dsh/seed`, `/opt/dsh/profiles`, `/opt/apps/dsh-tavern`, `/opt/dsh/source` | Read-only, replaced by image |
-| Durable DSH state | `/data/dsh` profiles, sessions, storages, attachments, credentials | Back up encrypted |
-| Durable home | `/data/home` HOME, XDG config/data, pnpm home | Back up |
-| Durable memory | `/data/memory` (`mnemon`, MEMORY.md) | Back up encrypted |
-| Durable projects | `/workspace` | Back up consistently with DSH state |
-| Rebuildable cache | `/cache` and `$DSH_HOME/cache` symlink | May be lost |
-| Diagnostics | `/logs` and `$DSH_HOME/logs` symlink | Sensitive, not authoritative |
-| Local rollback | `/backups` | Not an independent backup |
-| Scratch | `/tmp` | tmpfs, may be `noexec` |
-
-The entrypoint materializes state first, then points DSH's hard-coded
-`$DSH_HOME/cache` and `$DSH_HOME/logs` paths at the dedicated volumes. Migration
-backups exclude those two subtrees. The authoritative table and backup policy are
-in [State and backup](data-layout.md).
-
-## What is intentionally absent
-
-Neither final image contains Chromium, a GUI, X11, VNC, a TCP relay, a local
-password database, a bootstrap admin, an OIDC client or a replacement mux server.
-Browsers are CI test dependencies only. Browser automation attaches to a host
-browser; see [Host browser](browser.md).
-
-## Release identity
-
-Only `web-<distribution>` and `tavern-<version>` tags publish. The tag must match
-`versions.json`, point into `main`, and pass native amd64 and arm64 builds plus
-final-image smoke. The combine job creates one multi-arch index. There is no
-floating `latest` image tag and no branch candidate image. Web plugin/skill inputs
-are build-time inputs, not image tags. Deploy the resulting digest, not a mutable
-tag. See [Build and release](build.md).
+Keep `/data` and `/workspace` together as a recovery set, separate from cache,
+logs and migration copies. See [state and backup](data-layout.md) and
+[upgrades](operations.md#upgrade-and-migration). For the exact image payload
+and the Tavern source archive, see [build](build.md) and
+[corresponding source](source-build.md).

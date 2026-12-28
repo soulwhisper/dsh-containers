@@ -8,7 +8,7 @@
 
 Original packaging, CI, documentation and the `@soulwhisper/dsh-forward-auth`
 implementation are licensed under Apache-2.0. The unchanged root
-[LICENSE](https://github.com/soulwhisper/deepseek-harness-container/blob/main/LICENSE),
+[LICENSE](https://github.com/soulwhisper/dsh-containers/blob/main/LICENSE),
 `plugins/forward-auth/LICENSE` and the package's
 `"license": "Apache-2.0"` metadata all express that.
 
@@ -24,38 +24,39 @@ Tavern is a separate component and is **AGPL-3.0-only**, not MIT; its complete
 source and license remain in the Tavern image and source archive.
 
 This distinction also appears in the root
-[NOTICE](https://github.com/soulwhisper/deepseek-harness-container/blob/main/NOTICE): distribution code
+[NOTICE](https://github.com/soulwhisper/dsh-containers/blob/main/NOTICE): distribution code
 is Apache-2.0; bundled upstream components keep their own licenses.
 
 ## Bundled upstream components
 
 | Component | License | Notes |
 | --- | --- | --- |
-| DeepSeek Harness | MIT | Host/manager/app-boot patched at build time; upstream notice retained |
-| DSH Market | MIT | Managed-runtime bridge patch applied |
-| `dsh-context` 0.82.0 | Apache-2.0 | Web only; packaged LICENSE retained |
-| `dsh-mnemon` 0.5.41 | MIT | Web only; packaged LICENSE retained |
-| `@mnemon-dev/mnemon` 0.2.13 CLI | Apache-2.0 | Web only; installed globally with its LICENSE |
-| `@michengai/dsh-automation` 1.0.18 | Apache-2.0 | Web only; packaged LICENSE retained |
-| `@xmanrui/dsh-im` 5.8.0 | MIT | Web only; packaged LICENSE retained |
-| `dsh-better-sidebar` 0.30.1 | MIT | Web only; packaged LICENSE retained |
-| `@linxin666/dsh-ssh` 0.4.15 | Apache-2.0 | Web only; packaged LICENSE retained |
-| `dsh-session-manager` 0.7.5 | MIT | Web only; packaged LICENSE retained |
+| DeepSeek Harness 0.4.0-rc.1 | MIT | Host/manager/app-boot patched at build time; upstream notice retained |
+| DSH Market 1.89.1 | MIT | Managed-runtime bridge patch applies to Web only |
+| `dsh-context` 0.101.1 | Apache-2.0 | Web only; packaged LICENSE retained |
+| `dsh-mnemon` 1.0.8 | MIT | Web only; packaged LICENSE retained |
+| `@mnemon-dev/mnemon` 1.0.0 CLI | Apache-2.0 | Web only; installed globally with its LICENSE |
+| `@michengai/dsh-automation` 1.2.5 | Apache-2.0 | Web only; packaged LICENSE retained |
+| `@xmanrui/dsh-im` 5.16.1 | MIT | Web only; packaged LICENSE retained |
+| `dsh-better-sidebar` | MIT | Web 0.37.0; Tavern 0.36.0; packaged LICENSE retained |
+| `@linxin666/dsh-ssh` 0.4.41 | Apache-2.0 | Web only; packaged LICENSE retained |
+| `dsh-session-manager` 0.8.5 | MIT | Web only; packaged LICENSE retained |
 | Caveman skill | Apache-2.0 | Web only; fetched from the latest upstream GitHub release tag at build time (not `main`); `LICENSE` and `NOTICE` retained in the skill seed |
 | RTK OSS | Apache-2.0 | Web only; `rtk-oss-*` release asset only; the BUSL-1.1 edition is not bundled; LICENSE retained |
-| Tavern bundled scene-image plugin | MIT | Inside the Tavern source; installed into Tavern data on first boot; package LICENSE retained |
+| `dsh-tavern-tts` 0.1.0 | **AGPL-3.0-only** | Native bundle linked from the Tavern source |
+| `dsh-tavern-image` 3.17.60+bundled.5 | MIT | Scene-image plugin inside the Tavern source; installed into Tavern data on first boot; package LICENSE retained |
 | sharp 0.34.5 + `@img/sharp-libvips-*` 1.2.4 | Apache-2.0; LGPL-3.0-or-later and bundled third-party licenses | Tavern runtime; native dependency of the Tavern asset library; sharp LICENSE and the libvips package README license inventory are retained in the runtime closure |
-| Tavern itself | **AGPL-3.0-only** | Not Apache-2.0 or MIT |
+| Tavern 3.7-preview.98203e50 | **AGPL-3.0-only** | Not Apache-2.0 or MIT |
 
-Installed dependency trees retain their packaged license files. The root
-[NOTICE](../NOTICE) records the DSH, market, Tavern and inspiration notices. An OCI SBOM is an inventory, not a substitute for those licenses.
+Installed dependency trees retain their packaged license files. An OCI SBOM
+is an inventory, not a substitute for those licenses or the root `NOTICE`.
 The Web image retains the bundled plugins' license/notice files under the
 writable Web profile `node_modules` seed, the global Mnemon CLI package under
 `/usr/local/lib/node_modules/@mnemon-dev/mnemon`, Caveman under the skill seed,
 and RTK under `/usr/local/share/rtk`. Tavern does not include them.
 
 The distribution patches DSH Host/manager/app-boot, verifies the recorded
-Tavern route/theme hashes and applies upstream's installer font-limit helper to
+Tavern route, request-origin and theme hashes and applies the upstream font helper to
 the host theme. The Tavern route source is not modified. Those changes are not
 upstream endorsements.
 
@@ -69,7 +70,7 @@ The Tavern image retains:
 - an authenticated archive at `/opt/dsh/source/tavern.tar.gz`, served at
   `/distribution/source.tar.gz` through the mandatory forward-auth gate;
 - `DSH_SOURCE_URL`, identifying the distribution revision;
-- the exact route/theme hashes in `versions.json`.
+- the exact route, request-origin and theme hashes in `versions.json`.
 
 The archive contains the Tavern source and the whitelisted distribution build
 inputs, including `distribution/docs/source-build.md` and
@@ -77,14 +78,11 @@ inputs, including `distribution/docs/source-build.md` and
 workspace data, installed `node_modules`, Git object databases, test/smoke
 harnesses, deploy examples or CI workflows.
 
-The authenticated download route is served at `/distribution/source.tar.gz`.
-The image deliberately does not inject a notice into the Tavern index because
-that injection did not work; the route itself is the corresponding-source offer.
-Operators must make it visibly available to network users, for example by linking
-the authenticated route from their deployment UI or documentation. If you modify
-or redistribute Tavern, preserve the AGPL license, notices, complete
-corresponding source, build recipe and corresponding-source download. Distribution Apache-2.0 licensing does not replace the
-Tavern AGPL license. See [Corresponding source](source-build.md).
+Make the authenticated download visible to network users, for example by
+linking `/distribution/source.tar.gz` from your deployment UI or user guide.
+The image does not add a link to the upstream UI. If you modify or redistribute
+Tavern, retain the AGPL license, notices, complete corresponding source, build
+recipe and download. See [Corresponding source](source-build.md).
 
 ## Reproducibility and attestations
 
@@ -92,11 +90,10 @@ The build pins Node, pnpm, DSH/Tavern sources, patches, theme files and the
 Tavern profile/runtime locks. Web top-level plugin versions are exact pins in
 the profile recipe, but the Web runtime/profile has no lock, so transitive
 dependencies and the Caveman/RTK release tags are resolved at build time.
-Exact-bytes reproduction therefore requires the same upstream state or the
-published image digest; Tavern remains fully locked. The current release index
-has no BuildKit provenance or SBOM attestation attached; verify deployments by
-digest and preserve the previous digest plus volume snapshots. Do not describe
-an unrun local build as a certified release.
+Dependency locks alone do not guarantee a byte-identical image. Use the
+published digest to retrieve the tested artifact. Do not assume a release
+index has BuildKit provenance or an SBOM attestation attached. Preserve the
+previous digest and matching volume snapshots.
 
 ## Secrets and user data
 

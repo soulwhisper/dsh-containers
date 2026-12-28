@@ -88,28 +88,23 @@ async function trusted() {
   probeStage = 'clean-root';
   const identity = { [forwardHeader]: config.uid };
   let page = await request('/', identity);
-  let cookie = '';
   for (let redirects = 0; redirects < 5; redirects++) {
-    const minted = page.headers['set-cookie'] ?? [];
-    if (minted.length) {
-      check(minted.some(value => /;\s*HttpOnly/iu.test(value) && /;\s*SameSite=Strict/iu.test(value)), 'Native cookie flags');
-      cookie = minted.map(value => value.split(';', 1)[0]).join('; ');
-    }
+    check(!page.headers['set-cookie'], 'Edge authentication must not mint a browser credential');
     if (page.status === 200) break;
     check([302, 303, 307, 308].includes(page.status), 'Trusted clean root must serve or redirect cleanly');
     const location = new URL(page.headers.location, `http://${config.authority}`);
     check(location.host === config.authority && !location.searchParams.has('token'), 'No public launch-token redirect');
-    page = await request(`${location.pathname}${location.search}`, { ...identity, Cookie: cookie });
+    page = await request(`${location.pathname}${location.search}`, identity);
   }
   check(page.status === 200 && /<html/iu.test(page.text), 'Actual application HTML');
-  check(cookie.length > 0, 'forward-auth clean root must issue a native browser cookie');
   check(!/[?&]token=/iu.test(page.text), 'No native launch token in app HTML');
-  probeStage = 'cookie-replay';
-  const headers = { ...identity, Cookie: cookie };
-  const again = await request('/', headers);
-  check(again.status === 200, 'Native cookie works with a verified edge identity');
-  check((await request('/?token=upstream', identity)).status === 403, 'Upstream launch-token URL is rejected');
-  await rejection({ Cookie: cookie });
+  probeStage = 'alternative-login';
+  const headers = { ...identity, Cookie: 'dsh_session=untrusted' };
+  check((await request('/', headers)).status === 200, 'Stale cookies do not displace the verified Peer');
+  for (const path of ['/?token=upstream', '/connect?token=upstream']) {
+    check((await request(path, identity)).status === 403, 'Upstream launch-token URL is rejected');
+  }
+  await rejection({ Cookie: headers.Cookie });
   probeStage = 'origin-fence';
   const wrongOrigin = await request('/api/pluginInventory/list', { ...headers, Origin: 'http://evil.invalid' });
   check(wrongOrigin.status === 403, 'Native Origin fence must survive forward-auth exchange');
@@ -139,7 +134,7 @@ async function trusted() {
   if (process.env.DSH_PROFILE === 'tavern') {
     probeStage = 'source-route';
     check((await request('/distribution/source.tar.gz')).status === 403, 'Source route remains guarded');
-    // The 3.2 corresponding-source archive is larger than the default probe
+    // The corresponding-source archive is larger than the default probe
     // body limit; allow this one download while keeping other responses bounded.
     const source = await request('/distribution/source.tar.gz', headers, 'GET', undefined, 60_000, 256 * 1024 * 1024);
     const sourceHead = await request('/distribution/source.tar.gz', headers, 'HEAD');
@@ -179,8 +174,7 @@ async function manager() {
   const identity = { [forwardHeader]: config.uid };
   const index = await request('/', identity);
   check(index.status === 200, 'Manager clean index admission');
-  const cookie = (index.headers['set-cookie'] ?? []).map(value => value.split(';', 1)[0]).join('; ');
-  const headers = { ...identity, Cookie: cookie, 'Content-Type': 'application/json' };
+  const headers = { ...identity, 'Content-Type': 'application/json' };
   let correlation = 0;
   const rpc = async (method, args) => {
     const result = await request(`/api/pluginManager/${method}`, headers, 'POST', JSON.stringify({
@@ -211,7 +205,7 @@ async function manager() {
       && sessionManager.readOnlyReason === undefined, 'dsh-session-manager is profile-owned and removable');
   } else {
     for (const name of ['dsh-better-sidebar', 'dsh-dream-skin', 'dsh-tavern-plugin',
-      'dsh-tavern-remote', 'dsh-asset-library', 'dsh-tavern-stage']) {
+      'dsh-tavern-remote', 'dsh-asset-library', 'dsh-tavern-stage', 'dsh-tavern-tts']) {
       const bundle = before.find(item => item.name === name);
       check(bundle?.enabled === true && bundle.installed === true
         && (bundle.removable === false || bundle.readOnlyReason === 'management-required'),
@@ -223,7 +217,7 @@ async function manager() {
   check(typeof authRow?.entryId === 'string', 'Native forward-auth inventory entry');
   if (process.env.DSH_PROFILE === 'tavern') {
     for (const name of ['dsh-better-sidebar', 'dsh-dream-skin', 'dsh-tavern-plugin',
-      'dsh-tavern-remote', 'dsh-asset-library', 'dsh-tavern-stage']) {
+      'dsh-tavern-remote', 'dsh-asset-library', 'dsh-tavern-stage', 'dsh-tavern-tts']) {
       const bundle = before.find(item => item.name === name);
       // A bundle row can be named by a relative module path (dsh-asset-library
       // uses ./lib/index.js), so match the declared bundle rows as well as the
@@ -251,14 +245,14 @@ async function manager() {
   if (process.env.DSH_PROFILE === 'web') {
     const status = await request('/dsh-market/status', headers, 'GET', undefined, 30_000);
     const state = JSON.parse(status.text);
-    check(status.status === 200 && state.version === '1.73.12' && state.pnpm === true
+    check(status.status === 200 && state.version === '1.89.1' && state.pnpm === true
       && state.agentGuardAvailable === true, 'Real market/native-manager availability');
     const forbidden = await request('/dsh-market/uninstall', headers, 'POST', JSON.stringify({ name: protectedName }), 180_000);
     const refusal = JSON.parse(forbidden.text);
     check(forbidden.status >= 400 && refusal.ok !== true
       && /management-required|not-removable/u.test(JSON.stringify(refusal)), 'Market cannot remove required forward-auth');
-    // The Web profile bundles the sidebar at 0.30.1. Remove it through the
-    // market first so the pinned 0.30.1 install exercises a real install instead
+    // The Web profile bundles the sidebar at 0.37.0. Remove it through the
+    // market first so the pinned 0.37.0 install exercises a real install instead
     // of the manager's already-installed refusal.
     const removedBundled = await request('/dsh-market/uninstall', headers, 'POST',
       JSON.stringify({ name: 'dsh-better-sidebar' }), 180_000);
@@ -271,7 +265,7 @@ async function manager() {
       plugin.npm === 'dsh-better-sidebar' || plugin.name === 'dsh-better-sidebar');
     check(typeof entry?.url === 'string', 'Real curated sidebar catalog entry');
     const installed = await request('/dsh-market/install', headers, 'POST',
-      JSON.stringify({ url: entry.url, version: '0.30.1' }), 180_000);
+      JSON.stringify({ url: entry.url, version: '0.37.0' }), 180_000);
     const installedBody = JSON.parse(installed.text);
     check(installed.status === 200 && installedBody.ok === true,
       `Pinned plugin market install (status ${installed.status})`);
@@ -296,15 +290,15 @@ async function manager() {
     };
     const adapter = createOfficialDesktopRuntime(() => actualManager, 'web', '/data/dsh/profiles/web');
     try {
-      const reinstalled = await adapter.runPlugin('web', ['add', 'dsh-better-sidebar@0.30.1']);
+      const reinstalled = await adapter.runPlugin('web', ['add', 'dsh-better-sidebar@0.37.0']);
       check(reinstalled.exitCode === 0 && calls.filter(method => method === 'installBundle').length === 2
         && calls.includes('removeBundle'), 'Real adapter/native-manager exact-version reinstall');
     } finally { await adapter.dispose(); }
     const updated = await request('/dsh-market/update', headers, 'POST',
-      JSON.stringify({ name: 'dsh-better-sidebar', force: true, compatVersion: '0.30.1' }), 180_000);
+      JSON.stringify({ name: 'dsh-better-sidebar', force: true, compatVersion: '0.37.0' }), 180_000);
     const update = JSON.parse(updated.text);
     check(updated.status === 200 && update.ok === true && update.skipped === 'current'
-      && update.version === '0.30.1', 'Exact-current market update is honestly a no-op');
+      && update.version === '0.37.0', 'Exact-current market update is honestly a no-op');
   }
   const after = await rpc('listBundles', {});
   check(after.some(bundle => bundle.name === protectedName && bundle.enabled), 'forward-auth remains selected after mutation attempts');
@@ -384,6 +378,10 @@ async function runtime() {
       encoding: 'utf8', timeout: 30_000,
     });
     check(dump.status === 0, 'Profile composition dump');
+    for (const id of ['authentication-token', 'remote-connection']) {
+      check(new RegExp(`id: ${id}\\n  name: [^\\n]+\\n  disabled: true`, 'u').test(dump.stdout),
+        `No alternate login provider: ${id}`);
+    }
     check(/id: session-log-deepseek\n  name: [^\n]+\n  config:\n    enabled: false/u.test(dump.stdout),
       'Official-API Session-log upload is opt-in');
     check(/id: ui-settings-models\n  name: [^\n]+\n  config:\n    credentialOnboarding: false/u.test(dump.stdout),
@@ -402,7 +400,7 @@ async function runtime() {
   const profileRequire = createRequire(manifestPath);
   const expected = profile === 'web' ? ['@soulwhisper/dsh-forward-auth', 'dshmarket', 'dsh-context', 'dsh-mnemon', '@michengai/dsh-automation', '@xmanrui/dsh-im', 'dsh-better-sidebar', '@linxin666/dsh-ssh', 'dsh-session-manager']
     : ['@soulwhisper/dsh-forward-auth', 'dsh-better-sidebar', 'dsh-dream-skin', 'dsh-tavern-plugin',
-      'dsh-tavern-remote', 'dsh-asset-library', 'dsh-tavern-stage'];
+      'dsh-tavern-remote', 'dsh-asset-library', 'dsh-tavern-stage', 'dsh-tavern-tts'];
   for (const name of expected) check(Object.hasOwn(manifest.dependencies, name), 'Required profile package');
   if (profile === 'tavern') {
     for (const name of ['dsh-tavern-wrongbook', 'dsh-tavern-knock-knock', 'narrative-anchor']) {
@@ -415,9 +413,19 @@ async function runtime() {
     }
   }
   if (profile === 'web') {
-    check(manifest.dependencies['dsh-context'] === '0.82.0', 'Bundled dsh-context release');
-    check(manifest.dependencies['@linxin666/dsh-ssh'] === '0.4.15', 'Bundled SSH plugin');
-    check(manifest.dependencies['dsh-session-manager'] === '0.7.5', 'Bundled session-manager plugin');
+    const pins = JSON.parse(await readFile('/opt/dsh/distribution-source/docker/web/profile/bundles.json', 'utf8'));
+    for (const [name, version] of Object.entries(pins)) {
+      const installed = JSON.parse(await readFile(`/data/dsh/profiles/web/node_modules/${name}/package.json`, 'utf8'));
+      check(manifest.dependencies[name] === version && manifest.dsh.profile.bundles.includes(name)
+        && installed.name === name && installed.version === version, `Web seed matches the reviewed ${name} release`);
+      if (name === 'dsh-context') {
+        check(!!installed.dsh?.bundle, 'dsh-context declares a DSH bundle');
+        const releases = installed.dsh.compatibility?.dshReleases;
+        const { dsh } = JSON.parse(await readFile('/opt/dsh/versions.json', 'utf8'));
+        check(!releases || !Object.keys(releases).length || Object.hasOwn(releases, dsh.version),
+          'dsh-context release compatibility includes this DSH version');
+      }
+    }
     check((await stat('/data/memory')).isDirectory(), 'Durable memory root exists');
     check((await stat('/usr/local/bin/mnemon')).isFile(), 'Bundled Mnemon CLI');
     const mnemon = spawnSync('/usr/local/bin/mnemon', ['--version'], { encoding: 'utf8' });
@@ -435,11 +443,12 @@ async function runtime() {
     check((await stat('/opt/dsh/seed/skills/caveman/SKILL.md')).isFile(), 'Caveman skill seed');
     check((await stat('/opt/dsh/seed/skills/caveman/LICENSE')).isFile(), 'Caveman license retained');
     check((await stat('/opt/dsh/seed/skills/caveman/NOTICE')).isFile(), 'Caveman notice retained');
-    check((await stat('/opt/dsh/distribution-source/docker/skills/rtk/SKILL.md')).isFile(), 'Web skill source payload');
+    check((await stat('/opt/dsh/distribution-source/docker/web/skills/rtk/SKILL.md')).isFile(), 'Web skill source payload');
+    check(await absent('/opt/dsh/distribution-source/docker/tavern'), 'Web excludes the Tavern recipe');
     check((await stat('/usr/local/share/rtk/LICENSE')).isFile(), 'RTK license retained');
     check(spawnSync('/usr/local/bin/rtk', ['--version'], { encoding: 'utf8' }).status === 0, 'RTK binary runs');
   } else {
-    for (const path of ['/opt/dsh/seed/skills', '/opt/dsh/distribution-source/docker/skills',
+    for (const path of ['/opt/dsh/seed/skills', '/opt/dsh/distribution-source/docker/web',
       '/usr/local/bin/rtk', '/usr/local/share/rtk', '/opt/dsh/runtime/node_modules/dsh-context']) {
       check(await absent(path), `Tavern excludes Web optional asset ${path}`);
     }
@@ -459,19 +468,29 @@ async function runtime() {
       { cwd: '/opt/apps/dsh-tavern', encoding: 'utf8' });
     check(sharp.status === 0, 'Tavern asset-library sharp loads');
     const bundled = JSON.parse(await readFile('/opt/apps/dsh-tavern/tavern-plugin/packages/dsh-tavern-image-bundled/BUNDLED-VERSION.json', 'utf8'));
-    check(bundled.name === 'dsh-tavern-image' && bundled.version === '3.4.0', 'Tavern bundled scene-image version');
+    check(bundled.name === 'dsh-tavern-image' && bundled.version === '3.17.60+bundled.5', 'Tavern bundled scene-image version');
     const installed = JSON.parse(await readFile('/data/dsh/profile-data/tavern/data/plugins/dsh-tavern-image/package.json', 'utf8'));
-    check(installed.name === 'dsh-tavern-image' && installed.version === '3.4.0', 'Tavern bundled scene-image install');
+    check(installed.name === 'dsh-tavern-image' && installed.version === '3.17.60+bundled.5', 'Tavern bundled scene-image install');
     const archive = spawnSync('tar', ['-tzf', process.env.DSH_SOURCE_ARCHIVE], { encoding: 'utf8' });
     check(archive.status === 0 && archive.stdout.includes('dsh-tavern/LICENSE')
       && archive.stdout.includes('dsh-tavern/tavern-plugin/src/')
-      && archive.stdout.includes('distribution/docker/tavern.Dockerfile')
+      && archive.stdout.includes('distribution/docker/tavern/Dockerfile')
+      && archive.stdout.includes('distribution/docker/tavern/runtime/pnpm-lock.yaml')
+      && archive.stdout.includes('distribution/docker/tavern/profile/pnpm-lock.yaml')
+      && archive.stdout.includes('distribution/docker/distribution.patch.yml')
+      && archive.stdout.includes('distribution/scripts/build/materialize-profiles.mjs')
+      && archive.stdout.includes('distribution/scripts/build/link-tavern-core.mjs')
+      && archive.stdout.includes('distribution/scripts/runtime/entrypoint.sh')
+      && archive.stdout.includes('distribution/scripts/runtime/seed-tavern-plugins.mjs')
       && archive.stdout.includes('distribution/docs/source-build.md')
       && archive.stdout.includes('distribution/docs/regulations.md')
       && archive.stdout.includes('distribution/patches/dsh/patch-host.mjs')
       && archive.stdout.includes('distribution/patches/tavern/patch-tavern.mjs')
       && !archive.stdout.includes('distribution/patches/wrongbook/')
-      && !archive.stdout.includes('distribution/scripts/seed-tavern-tools.mjs')
+      && !archive.stdout.includes('distribution/docker/web/')
+      && !archive.stdout.includes('distribution/scripts/ci/')
+      && !archive.stdout.includes('distribution/scripts/release/')
+      && !archive.stdout.includes('distribution/scripts/runtime/seed-tavern-tools.mjs')
       && !archive.stdout.includes('distribution/test/')
       && !archive.stdout.includes('distribution/scripts/smoke.mjs')
       && !archive.stdout.includes('distribution/deploy/')

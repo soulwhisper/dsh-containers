@@ -9,4 +9,4 @@ minimumReleaseAge: 0
 allowBuilds:
   node-pty: false
 patchedDependencies:
-  dsh-better-sidebar@0.28.0: patches/dsh-better-sidebar@0.28.0.patch
+  dsh-better-sidebar@0.36.0: patches/dsh-better-sidebar@0.36.0.patch

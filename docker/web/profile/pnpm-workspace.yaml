@@ -1,0 +1,13 @@
+packages:
+  - .
+nodeLinker: hoisted
+storeDir: /cache/pnpm/store
+autoInstallPeers: false
+confirmModulesPurge: false
+ignorePnpmfile: true
+# Fresh releases are still subject to a short pnpm cooldown.
+minimumReleaseAge: 60
+# Only pre-approve SSH transport builds. Owner approvals override seed defaults.
+allowBuilds:
+  ssh2: true
+  cpu-features: true

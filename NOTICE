@@ -1,53 +1,48 @@
-DeepSeek Harness Container
-https://github.com/soulwhisper/deepseek-harness-container
+DeepSeek Harness Containers
+https://github.com/soulwhisper/dsh-containers
 
 Original distribution packaging, CI, documentation and @soulwhisper/dsh-forward-auth
-are licensed under Apache License 2.0; see the unchanged root LICENSE.
+0.3.0 are licensed under Apache License 2.0; see the unchanged root LICENSE.
 This notice does not relicense upstream software or its dependencies.
 
 Bundled upstream components retain their own licenses and copyright notices.
 The complete installed dependency trees retain their packaged license files.
 The OCI SBOM is an inventory, not a substitute for those licenses.
 
-DeepSeek Harness 0.2.1-rc.2 (Tavern image)
-Source: https://github.com/deepseek-ai/deepseek-harness/tree/687f282e8625c6b8d11ff58211a90524be2e4317
+DeepSeek Harness 0.4.0-rc.1 (Web and Tavern images)
+Source: https://github.com/deepseek-ai/deepseek-harness/tree/a27af8b2726eccfcbdbffc1c79b5100248bb81bc
+Package: https://www.npmjs.com/package/@deepseek-ai/dsh/v/0.4.0-rc.1
 MIT License
 Copyright (c) 2026 DeepSeek
-The distribution applies an exact-hash host-webserver pre-dispatch gate and
-plugin-manager policy patch; these changes are not upstream endorsements.
+Both images apply the exact-hash host-webserver pre-dispatch gate and
+plugin-manager and boot policy patches to the release-candidate runtime;
+these changes are not upstream endorsements.
 patches/dsh/upstream-MIT-LICENSE preserves the upstream license text.
+The npm package and its dependency tree retain their upstream license files.
 
-DeepSeek Harness 0.2.2-rc.1 (Web image)
-Source: https://www.npmjs.com/package/@deepseek-ai/dsh/v/0.2.2-rc.1
-MIT License
-Copyright (c) 2026 DeepSeek
-The Web image applies the same exact-hash host/manager/boot gate for the
-release-candidate runtime. The npm package and its dependency tree retain
-their upstream license files.
-
-DSH Market 1.73.12
-Source: https://github.com/dsh-market/dsh-market/tree/19641d22a69b63063bb9b67a5f67a0dcb72703a0
+DSH Market 1.89.1
+Source: https://github.com/dsh-market/dsh-market/tree/95e8ce9e7cb51ec1309b9333e4d6946af3aa9a6f
 MIT License
 Copyright (c) 2026 fkysly and dsh-market contributors
 patches/market/patch-market.mjs records the reviewed artifact hashes.
 
 Bundled Web profile components (Web image only; installed package LICENSE files
 are retained in the writable profile):
-dsh-context 0.82.0 — Apache License 2.0
+dsh-context 0.101.1 — Apache License 2.0
 Source: https://github.com/bowenliang123/dsh-context
-dsh-mnemon 0.5.41 — MIT License
+dsh-mnemon 1.0.8 — MIT License
 Source: https://github.com/mnemon-dev/mnemon
-@mnemon-dev/mnemon 0.2.13 — Apache License 2.0
+@mnemon-dev/mnemon 1.0.0 — Apache License 2.0
 Source: https://www.npmjs.com/package/@mnemon-dev/mnemon
-@michengai/dsh-automation 1.0.18 — Apache License 2.0
+@michengai/dsh-automation 1.2.5 — Apache License 2.0
 Source: https://www.npmjs.com/package/@michengai/dsh-automation
-@xmanrui/dsh-im 5.8.0 — MIT License
+@xmanrui/dsh-im 5.16.1 — MIT License
 Source: https://www.npmjs.com/package/@xmanrui/dsh-im
-dsh-better-sidebar 0.30.1 — MIT License
+dsh-better-sidebar 0.37.0 — MIT License
 Source: https://github.com/omdsh-dev/DSH-better-sidebar
-@linxin666/dsh-ssh 0.4.15 — Apache License 2.0
+@linxin666/dsh-ssh 0.4.41 — Apache License 2.0
 Source: https://www.npmjs.com/package/@linxin666/dsh-ssh
-dsh-session-manager 0.7.5 — MIT License
+dsh-session-manager 0.8.5 — MIT License
 Source: https://github.com/hkkz9522/dsh-session-manager
 
 Caveman skill — Apache License 2.0
@@ -59,8 +54,12 @@ Source: https://github.com/rtk-ai/rtk
 The image uses the rtk-oss release asset and retains its LICENSE at
 /usr/local/share/rtk/LICENSE. The BUSL-1.1 rtk release is not bundled.
 
-Tavern bundle (Tavern image only)
-dsh-tavern-image v3.4.0 — MIT License (bundled with the Tavern source; not a
+Tavern bundles (Tavern image only)
+dsh-better-sidebar 0.36.0 — MIT License
+Source: https://github.com/omdsh-dev/DSH-better-sidebar
+dsh-tavern-tts 0.1.0 — AGPL-3.0-only (native Tavern bundle)
+Source: https://github.com/flizzywine/dsh-tavern/tree/98203e5019c03c1979842134d690c01fd9fdee23/tavern-plugin/packages/dsh-tavern-tts
+dsh-tavern-image v3.17.60+bundled.5 — MIT License (bundled with the Tavern source; not a
 separate profile dependency)
 Copyright (c) 2026 dsh-tavern-image contributors
 https://github.com/weixinlll/dsh-tavern-image
@@ -75,8 +74,8 @@ third-party libraries. The package README contains the complete license
 inventory; the package is retained in the pinned Tavern runtime.
 https://github.com/lovell/sharp-libvips
 
-Tavern — AGPL-3.0-only
-Source: https://github.com/flizzywine/dsh-tavern/tree/baf74b9d60d55404bd2553113c1e8f585afa5c5a
+Tavern 3.7-preview.98203e50 — AGPL-3.0-only
+Source: https://github.com/flizzywine/dsh-tavern/tree/98203e5019c03c1979842134d690c01fd9fdee23
 The upstream LICENSE is retained verbatim; no separate project copyright
 holder is asserted here.
 The Tavern image contains the modified Tavern source and build recipe at

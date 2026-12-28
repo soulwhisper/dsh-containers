@@ -2,10 +2,8 @@
 set -eu
 umask 077
 
-: "${DSH_HOST:?Set DSH_HOST to the container or Pod concrete local IP}"
-# Forward-auth configuration is validated by the plugin so a broken header,
-# subject or CIDR configuration produces a fixed status=broken log before the
-# Host denies every route.
+: "${DSH_HOST:?Set DSH_HOST to this container or Pod IP, not the service VIP or public hostname}"
+# The plugin validates the edge settings and reports state=broken on failure.
 : "${DSH_HOME:=/data/dsh}"
 : "${HOME:=/data/home}"
 : "${DSH_AGENTS_HOME:=$HOME/.agents}"
@@ -24,16 +22,13 @@ if [ "$DSH_PROFILE" = tavern ]; then
   node /opt/dsh/scripts/seed-tavern-plugins.mjs
 fi
 
-# The previous image used /data/cache as XDG_CACHE_HOME. Move that legacy root
-# out of state once; it is rebuildable and must not remain in /data backups.
+# Keep legacy XDG caches out of durable snapshots.
 if [ -e /data/cache ] && [ /data/cache != "$XDG_CACHE_HOME" ]; then
   mv /data/cache "/cache/legacy-xdg-cache-$(date +%s)-$$"
 fi
 
-# DSH hard-codes cache and startup logs under DSH_HOME. Keep those paths as
-# symlinks so immutable state stays in /data while rebuildable cache and
-# non-authoritative logs live on their own volumes. Existing directories are
-# moved under the target once, not merged into the new cache.
+# DSH looks under DSH_HOME. Move existing directories aside without merging
+# them, then link to the separate cache and log volumes.
 link_volume() {
   source_path=$1
   target_path=$2
@@ -55,7 +50,7 @@ if [ -n "${DSH_PUBLIC_URL:-}" ]; then
 fi
 # Split only the documented authority list, never an assembled command string.
 old_ifs=$IFS
-IFS=', 
+IFS=' ,
 '
 for host in ${DSH_TRUSTED_HOSTS:-}; do
   [ -z "$host" ] || set -- "$@" --trusted-host "$host"
