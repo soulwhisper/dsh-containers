@@ -1,6 +1,6 @@
 // Applies a bounded patch to dshmarket (MIT); see NOTICE and its bundled LICENSE.
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -44,7 +44,9 @@ export async function patchMarket(directory) {
   }
   const patched = source.replace(original, replacement);
   if (digest(patched) !== patchedHash) throw new Error('Managed market patch identity mismatch');
-  await writeFile(path, patched);
+  // Leave the hardlinked store and Tavern's unmodified Market intact.
+  await writeFile(`${path}.dsh-patch`, patched, { flag: 'wx' });
+  await rename(`${path}.dsh-patch`, path);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

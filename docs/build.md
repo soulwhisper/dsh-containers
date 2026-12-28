@@ -139,6 +139,12 @@ a bump pass. Tavern tracks `flizzywine/dsh-tavern` independently and pins
 source and theme files. `3.7-preview.98203e50` identifies the source commit,
 not a `v3.7` release tag.
 
+Renovate tracks the commit at `flizzywine/dsh-tavern` `main`, not release
+tags. Builds fetch only the reviewed SHA. Tavern's own compatibility check
+must accept the shared DSH 0.4 CLI and Node version, and its host-line
+sidebar patch must match the locked profile. Keep the last compatible SHA
+if `main` fails these checks or native smoke tests.
+
 Market-installed Web plugins are user-owned and track their upstream releases
 through the plugin manager; their reviewed build approvals are preserved as
 profile state. The Web plugin set is installed at image-build time.

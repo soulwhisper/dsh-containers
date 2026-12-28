@@ -149,17 +149,18 @@ replacing the native SVG/thumbnail decode path.
 
 ## Tavern version bumps and Renovate PRs
 
-`versions.tavern.upstreamTag` tracks the latest reviewed release. Use its
-version without `v` for a tagged source. An explicitly reviewed preview uses
-`<base>-preview.<short-sha>` for the image, OCI label and release tag. Resolve
-and pin that commit, never publish a preview as the upstream release.
+Track `flizzywine/dsh-tavern` **main** at the newest reviewed commit that
+supports the pinned DSH 0.4 runtime. A preview uses `<base>-preview.<short-sha>`
+for the image, OCI label and release tag. Pin the complete SHA and never
+publish a preview as an upstream release. Keep the last compatible pin if
+upstream drops the current DSH version or blocks it.
 
 A Tavern bump is a coupled pin update. A version-only Renovate PR is
 intentionally incomplete and must not be merged.
 
-1. Resolve the tag to an exact commit and use the commit everywhere:
+1. Resolve `main` to an exact commit and use the commit everywhere:
    ```bash
-   git ls-remote --tags https://github.com/flizzywine/dsh-tavern.git 'refs/tags/vX.Y.Z*'
+   git ls-remote https://github.com/flizzywine/dsh-tavern.git refs/heads/main
    git fetch --depth=1 https://github.com/flizzywine/dsh-tavern.git <40-hex-commit>
    git show <40-hex-commit>:tavern-plugin/lib/http/routes.js | sha256sum
    ```
@@ -172,7 +173,7 @@ intentionally incomplete and must not be merged.
    Check `tavern-plugin/lib/http/request-origin.js` against `originSha256`.
 4. Update every coupled surface:
    - `versions.json`: `release.tavern.tag`, `tavern.version`, `commit`,
-     `routesSha256`, `upstreamTag`
+     `routesSha256`, `originSha256`
    - `docker/tavern.Dockerfile`: Tavern commit check and OCI label
    - `NOTICE`: Tavern version/source commit and bundled scene-image version
    - `docs/patches.md`, `docs/source-build.md`: source commit and patch list
@@ -192,8 +193,8 @@ intentionally incomplete and must not be merged.
 
 ### Renovate PR handling
 
-- Renovate only rewrites `tavern.upstreamTag`; it cannot update the commit,
-  hashes, locks, labels or docs. A version-only PR is expected to fail
+- Renovate tracks the `main` digest in `tavern.commit`; it cannot update the
+  preview version, hashes, locks, labels or docs. A digest-only PR must fail
   `scripts/verify.mjs`.
 - Treat the PR as an upstream signal. Close it as superseded and open a manual
   `release/dsh-tavern-<version>` PR from `main`. Do not push to a `renovate/*`

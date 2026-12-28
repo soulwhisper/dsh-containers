@@ -18,8 +18,8 @@
       "platformAutomerge": false
     },
     {
-      "description": "Tavern upstream: upstreamTag, release version, source commit, route hash, profile lock and docs move together. Human merges.",
-      "matchPackageNames": [
+      "description": "Tavern main digest: review DSH compatibility, source hashes, profile lock and preview release together. Human merges.",
+      "matchDepNames": [
         "flizzywine/dsh-tavern"
       ],
       "groupName": "dsh-tavern-upstream",
@@ -28,7 +28,7 @@
       ],
       "semanticCommitType": "release",
       "semanticCommitScope": "dsh-tavern",
-      "commitMessageExtra": "( {{currentVersion}} → {{newVersion}} )",
+      "commitMessageExtra": "to main at {{newDigestShort}}",
       "automerge": false,
       "platformAutomerge": false
     },

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash } from 'node:crypto';
-import { readFile, writeFile, readdir, realpath } from 'node:fs/promises';
+import { readFile, writeFile, readdir, realpath, rename } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gateMembers, gateDeclarations, gateClassDeclarations } from './host-gate.mjs';
@@ -94,7 +94,13 @@ export async function patchInstallation(runtime) {
     }
   }
   // Validate every package before writing any package. Never accept an unknown/already patched input.
-  for (const [path, content] of pending) await writeFile(path, content);
+  // pnpm may hardlink both runtimes and the store to the same inode.
+  // Replace the directory entry rather than mutating another installation.
+  for (const [path, content] of pending) {
+    const temporary = `${path}.dsh-patch`;
+    await writeFile(temporary, content, { flag: 'wx' });
+    await rename(temporary, path);
+  }
   return counts;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

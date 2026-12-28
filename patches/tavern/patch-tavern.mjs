@@ -38,6 +38,10 @@ export function verifyRoutes(text, expectedHash) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const source = '/opt/apps/dsh-tavern';
   const versions = JSON.parse(await readFile(new URL('../../versions.json', import.meta.url), 'utf8'));
+  // The container supplies the CLI runtime. Use the same compatibility and
+  // blocklist checks as an upstream installation that keeps the host CLI.
+  const { assertCompatibleDshVersion } = await import(`${source}/bin/dsh-compatibility.mjs`);
+  assertCompatibleDshVersion(versions.dsh.version, 'cli', process.versions.node, { keepCliRuntime: true });
   const file = join(source, 'tavern-plugin/lib/http/routes.js');
   const theme = '/opt/dsh/runtime/node_modules/@deepseek-ai/dsh-client-ui-theme';
   await verifyTheme(theme, versions.tavern.theme);

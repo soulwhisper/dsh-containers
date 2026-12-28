@@ -47,7 +47,12 @@ for (const profile of ['web', 'tavern'].filter(name => !process.env.DSH_BUILD_PR
     await cp(`${root}profiles/web/cordis.patch.yml`, join(dir, 'cordis.patch.yml'));
     await cp(`${root}profiles/web/compatibility.json`, join(dir, 'compatibility.json'));
   } else {
-    dependencies['dsh-better-sidebar'] = '0.36.0';
+    const { hostLinePackages } = await import(`${source}/bin/dsh-compatibility.mjs`);
+    const sidebar = hostLinePackages(versions.dsh.version)['dsh-better-sidebar'];
+    if (!sidebar || workspace.patchedDependencies?.[`dsh-better-sidebar@${sidebar.version}`] !== sidebar.patch) {
+      throw new Error('Tavern sidebar patch does not match the selected DSH host line');
+    }
+    dependencies['dsh-better-sidebar'] = sidebar.version;
     dependencies['dsh-dream-skin'] = `link:${source}/tavern-plugin/packages/dsh-dream-skin`;
     dependencies['dsh-tavern-plugin'] = `link:${source}/tavern-plugin`;
     dependencies['dsh-tavern-remote'] = `link:${source}/tavern-plugin/packages/dsh-tavern-remote`;
@@ -63,8 +68,7 @@ for (const profile of ['web', 'tavern'].filter(name => !process.env.DSH_BUILD_PR
     };
     await cp(`${source}/cordis.patch.yml`, join(dir, 'cordis.patch.yml'));
     await mkdir(join(dir, 'patches'), { recursive: true });
-    const patch = `patches/dsh-better-sidebar@${dependencies['dsh-better-sidebar']}.patch`;
-    await cp(join(source, patch), join(dir, patch));
+    await cp(join(source, sidebar.patch), join(dir, sidebar.patch));
   }
   await writeFile(join(dir, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
   await writeFile(join(dir, 'pnpm-workspace.yaml'), YAML.stringify(workspace));

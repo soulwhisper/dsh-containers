@@ -21,12 +21,11 @@ for (const [target, version] of Object.entries({ web: versions.distribution, tav
   assert.equal(release?.tag, `${target}-${version}`, `${target} release tag must track its release version`);
   assert.equal(release?.image, `dsh-${target}`, `${target} image name`);
 }
-const tavernBase = versions.tavern.upstreamTag.slice(1);
-assert.match(versions.tavern.upstreamTag, /^v\d+\.\d+(?:\.\d+)?$/u);
-if (versions.tavern.version !== tavernBase) {
-  assert.equal(versions.tavern.version, `${tavernBase}-preview.${versions.tavern.commit.slice(0, 8)}`,
-    'Unreleased Tavern sources must identify their exact preview revision');
-}
+assert.equal(versions.tavern.branch, 'main');
+assert.match(versions.dsh.version, /^0\.4\.\d+(?:-[\w.-]+)?$/u, 'Tavern main targets the DSH 0.4 line');
+assert.match(versions.tavern.version, /^\d+\.\d+(?:\.\d+)?-preview\.[a-f0-9]{8}$/u);
+assert.ok(versions.tavern.version.endsWith(`.${versions.tavern.commit.slice(0, 8)}`),
+  'A Tavern main preview must identify its exact revision');
 assert.equal(versions.release.tavern.tag, `tavern-${versions.tavern.version}`, 'Tavern release tag matches the image version');
 assert.match(versions.node.image, new RegExp(`^node:${versions.node.version.replaceAll('.', '\\.')}-.+@sha256:[a-f0-9]{64}$`));
 const webDockerfile = await text('docker/web.Dockerfile');
@@ -276,6 +275,12 @@ for (const path of fragmentPaths) {
 }
 const customManagers = JSON.parse(await text(fragmentPaths[0])).customManagers;
 const groupRules = JSON.parse(await text(fragmentPaths[1])).packageRules;
+const tavernManager = customManagers.find(manager => manager.depNameTemplate === 'flizzywine/dsh-tavern');
+assert.equal(tavernManager.datasourceTemplate, 'git-refs');
+assert.equal(`${tavernManager.packageNameTemplate}.git`, versions.tavern.repository);
+const [tavernRef] = (await text('versions.json')).matchAll(new RegExp(tavernManager.matchStrings[0], 'gu'));
+assert.equal(tavernRef?.groups.currentValue, versions.tavern.branch);
+assert.equal(tavernRef?.groups.currentDigest, versions.tavern.commit);
 const packageRules = JSON.parse(await text(fragmentPaths[2])).packageRules;
 assert.equal([...groupRules, ...packageRules].some(rule => rule.automerge === true), false, 'Renovate must never automerge');
 const buildxRule = packageRules.find(rule => rule.matchDepNames?.includes('buildx'));

@@ -26,6 +26,7 @@
   "tavern": {
     "repository": "https://github.com/flizzywine/dsh-tavern.git",
     "version": "3.7-preview.98203e50",
+    "branch": "main",
     "commit": "98203e5019c03c1979842134d690c01fd9fdee23",
     "routesSha256": "7350d378c01cb4dbff297817c1ad0f779736e107d8b222361f4490fa55c183ff",
     "originSha256": "7917896f418b0423e08a62a81f266b62237d5059c85e09792694269f61d2a1bb",
@@ -34,7 +35,6 @@
       "version": "0.4.0-rc.1",
       "indexSha256": "1adf59906ab10e91765d96f3e42268b0b7669f921c4baf4021a3057894cf3000",
       "clientSha256": "3dc6070bf3dbd7e2350bf4405fe2ec50ff0c15541d9b7f8d7f0930bf3073fde9"
-    },
-    "upstreamTag": "v3.7"
+    }
   }
 }
