@@ -1,124 +1,38 @@
 # DeepSeek Harness Containers
 
-[English](README.md) | 简体中文
+[English](README.md) | 简体中文 · [使用文档](docs/index.md) · [发布记录](https://github.com/soulwhisper/dsh-containers/releases)
 
-面向 **已验证 forward-auth 入口之后的单一共享 owner**，自行打包的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 发行版。提供两个 OCI 镜像、独立维护的 forward-auth gate、明确的状态/备份边界，不包含桌面栈。
+通过自己的 HTTPS 反向代理，在浏览器中使用 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)。需要可定制的智能体工作区，选 **Web**；需要原生酒馆功能，选 **Tavern**。只想用密码登录时，由代理验证密码，无需部署身份提供商。
 
 > [!WARNING]
-> 两个镜像都使用 DSH `0.4.0-rc.1` 候选版本。Tavern 是固定到指定提交的预览版，不是上游 `v3.7` 正式版。两者均未经安全审计，不保证适用于生产环境。登录成功不代表入口、插件、模型凭据、备份或 Agent 沙箱已安全。不要直接暴露原生监听端口。
+> **一个实例只有一个共享所有者。** 获准访问的人共享会话、文件、工具和模型凭据。需要隔离时请分别部署实例。不要直接对外开放 DSH 的 `3080` 端口。
 
-## 镜像
+## 选择镜像
 
-| 镜像 | Release 标签 | Profile |
+| 镜像（前缀 `ghcr.io/soulwhisper/`） | 当前源码版本 | 适用场景 |
 | --- | --- | --- |
-| `ghcr.io/soulwhisper/dsh-web:0.4.0-rc.1-r1` | `web-0.4.0-rc.1-r1` | DSH Web RC + `dshmarket` + `dsh-context` + `dsh-mnemon` + 自动化/IM/侧栏/SSH/会话管理 + 必需 forward-auth |
-| `ghcr.io/soulwhisper/dsh-tavern:3.7-preview.98203e50` | `tavern-3.7-preview.98203e50` | 自定义 Tavern workspace + 必需 forward-auth + 受 manager 保护的原生 bundle（含 `dsh-tavern-tts`） |
+| [dsh-web](docker/web/) | `0.4.0-rc.1-r1` | 插件市场、可卸载的 [Web 插件](docker/web/profile/bundles.json)、持久化 Mnemon 记忆，以及可选的 Caveman 和 RTK 技能 |
+| [dsh-tavern](docker/tavern/) | `3.7-preview.98203e50` | 固定版本的酒馆工作区，管理器保护素材库、舞台、语音合成等原生组件 |
 
-Web 镜像使用 distribution revision（DSH 版本不变时以 `-rN` 区分镜像变更），Tavern 预览版以对应的上游提交标识；两者独立发版。镜像使用 Node 24.24.0/glibc、UID/GID `1000:1000`、单一具体 IP 的 `3080` 监听和只读根文件系统。Web 镜像会 seed Caveman、RTK skill，安装 RTK OSS binary，并在可写的 Web profile 中打包 `dsh-context`、`dsh-mnemon`、自动化、IM、侧栏、SSH 与会话管理插件。`/data/memory` 是持久记忆目录；插件代码与 `/data/dsh` profile 可替换。Tavern 使用独立、不继承 Web 的配方，不继承这些 Web 资产。forward-auth bundle 与 Tavern 固定管理的 bundle 受 manager 保护。Web 不提交 runtime/profile lock，部署应使用发布 digest；Tavern 仍保持固定。详见 [build](docs/build.md)。
+两者共用 DSH `0.4.0-rc.1`。Tavern 跟踪[上游 main](https://github.com/flizzywine/dsh-tavern/commit/98203e5019c03c1979842134d690c01fd9fdee23) 中**经审核且兼容 DSH 0.4 的最新提交**，并非上游 `v3.7` 正式版。构建只拉取固定的完整 SHA，不直接拉取浮动分支。上述版本是源码中的构建目标，不代表已经发布或通过安全审计。
 
-## 文档
+两个镜像独立发版，均在原生 `linux/amd64` 和 `linux/arm64` 上构建。部署前核对发布记录，使用已验证的多架构索引 `ghcr.io/soulwhisper/dsh-<目标>@sha256:<摘要>`。不提供 `latest` 镜像。
 
-| 文档 | 内容 |
-| --- | --- |
-| [文档首页](docs/index.md) | 阅读路径、镜像与安全摘要 |
-| [Architecture](docs/architecture.md) | 镜像、信任边界、仓库布局 |
-| [Constraints](docs/constraints.md) | 安全与兼容性约束 |
-| [Build](docs/build.md) | Docker target、源码载荷、锁文件 |
-| [Deploy](docs/deploy.md) | Compose 与 Kubernetes 示例 |
-| [Operations](docs/operations.md) | 启动、迁移、备份、回滚 |
-| [Data layout](docs/data-layout.md) | 持久状态、memory 与 cache/logs/backup/tmp 边界 |
-| [Host browser](docs/browser.md) | 不打包 Chromium 的 BrowserSkill 主机接入 |
-| [Patches](docs/patches.md) | 精确哈希上游补丁 |
-| [Source build](docs/source-build.md) | Tavern 对应源码与重建配方 |
-| [Licensing](docs/regulations.md) | Apache/MIT/AGPL 义务 |
-| [Forward-auth](docs/forward-auth.md) | 可信入口认证、Caddy 密码配置与状态日志 |
+## 通过 HTTPS 接入
 
-`docs/` 仅维护英文文档；根目录中文 README 是本地化入口，不建立第二套文档树。
+1. **选择认证方式。** 密码登录使用 [Caddy `basic_auth`](docs/forward-auth.md#caddy-basic_auth-as-an-edge)；单点登录或多因素认证使用 [Authentik 或 Authelia](docs/forward-auth.md#edge-examples)。代理必须验证每次 HTTP 请求和 WebSocket 升级，移除客户端凭据并覆盖身份头。
+2. **配置应用。** 按 [Compose 或 Kubernetes 部署指南](docs/deploy.md)绑定容器或 Pod 的具体私网 IP。只允许代理连接后端，可信 CIDR 填后端实际看到的代理 TCP 地址。身份验证失败时拒绝请求，不回退到 DSH 本地密码、启动令牌或二维码登录。
+3. **隔离存储。** 每个实例使用独立卷，以 `1000:1000` 运行，根文件系统只读。同一个数据目录只允许一个写入进程。对 `/data` 和 `/workspace` 做同一时间点的加密备份，别遗漏 `/data/memory`。`/cache`、`/logs`、`/backups` 和 `/tmp` 不属于恢复数据。
+4. **验证访问。** 先检查[本地就绪状态](docs/forward-auth.md#readiness)，再打开不带令牌的 HTTPS 地址，确认认证后的 WebSocket 可以连接。模型凭据需另行配置；默认关闭会话日志上传和自动凭据引导。
 
-## 构建
+已有实例升级前请阅读[升级与回滚](docs/operations.md)和[数据布局](docs/data-layout.md)。仅切回旧镜像无法撤销数据迁移。
 
-Build context 是仓库根目录。Web 与 Tavern 使用互不继承的独立配方：`docker/web.Dockerfile` 与 `docker/tavern.Dockerfile`。
+## 构建与维护
 
-```bash
-# arm64 主机请把 linux/amd64 换成 linux/arm64。
-docker buildx build -f docker/web.Dockerfile --platform linux/amd64 --target web \
-  --build-arg IMAGE_REVISION="$(git rev-parse HEAD)" --load -t dsh-web:local .
-docker buildx build -f docker/tavern.Dockerfile --platform linux/amd64 --target tavern \
-  --build-arg IMAGE_REVISION="$(git rev-parse HEAD)" --load -t dsh-tavern:local .
-```
+从仓库根目录构建，分别使用 [Web Dockerfile](docker/web/Dockerfile) 和 [Tavern Dockerfile](docker/tavern/Dockerfile)。两个镜像各自维护运行时和配置。只有 Tavern 提交运行时和配置的两份锁文件；Web 以发布镜像的摘要确定实际依赖版本。
 
-最终镜像只接收白名单构建/源码输入；test、smoke、deploy、CI 和一般文档不会随镜像发布。修改锁、补丁、源码 commit 或 release tag 前请阅读 [build](docs/build.md)。
+详见[架构与目录](docs/architecture.md)、[构建与发布](docs/build.md)和[上游补丁](docs/patches.md)。影响镜像的 PR 会触发原生构建和浏览器测试，不会发布分支镜像。
 
-## 运行
+## 许可与源码
 
-部署时应使用核验过的 `@sha256:…` digest，而不是可变 tag。以下为应用侧示例：已验证入口已存在于私网，容器不发布宿主端口。
-
-```bash
-docker network create --subnet 172.30.80.0/24 dsh-private
-docker volume create dsh-web-data
-docker volume create dsh-web-workspace
-docker volume create dsh-web-cache
-docker volume create dsh-web-logs
-docker volume create dsh-web-backups
-
-export IMAGE=ghcr.io/soulwhisper/dsh-web:0.4.0-rc.1-r1
-export ALLOWED_SUBJECTS='your-stable-owner-id'
-
-docker run --detach --name dsh-web --restart unless-stopped \
-  --network dsh-private --ip 172.30.80.3 \
-  --user 1000:1000 --read-only --cap-drop ALL \
-  --security-opt no-new-privileges:true --pids-limit 512 \
-  --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=256m \
-  --mount type=volume,src=dsh-web-data,dst=/data \
-  --mount type=volume,src=dsh-web-workspace,dst=/workspace \
-  --mount type=volume,src=dsh-web-cache,dst=/cache \
-  --mount type=volume,src=dsh-web-logs,dst=/logs \
-  --mount type=volume,src=dsh-web-backups,dst=/backups \
-  --env DSH_HOST=172.30.80.3 \
-  --env DSH_PUBLIC_URL=https://dsh.example.net \
-  --env DSH_TRUSTED_HOSTS=dsh.example.net \
-  --env DSH_FORWARD_AUTH_HEADER=x-authentik-uid \
-  --env DSH_FORWARD_AUTH_ALLOWED_SUBJECTS="$ALLOWED_SUBJECTS" \
-  --env DSH_FORWARD_AUTH_TRUSTED_PROXY_CIDRS=172.30.80.2/32 \
-  "$IMAGE"
-```
-
-访问干净的 HTTPS 入口地址，不要使用启动日志中的 URL。Tavern 应使用独立容器、`/data`、`/workspace`、cache/log/backup 根和监听 IP。Compose/Kubernetes 示例见 [`deploy/`](deploy/)，操作细节见 [deploy](docs/deploy.md)。
-
-## 状态与备份边界
-
-| 路径 | 策略 |
-| --- | --- |
-| `/data/dsh` | 持久 Profile、sessions、storages、attachments、凭据；加密备份 |
-| `/data/home` | 持久 HOME/XDG/工具状态；备份 |
-| `/data/memory` | 持久 Mnemon 记忆；必须加密备份 |
-| `/workspace` | 持久用户项目；与 `/data/dsh` 一致快照 |
-| `/cache` | 可重建缓存；`$DSH_HOME/cache` 指向这里，可丢 |
-| `/logs` | DSH 启动诊断；`$DSH_HOME/logs` 指向这里，敏感且非权威 |
-| `/backups` | `DSH_BACKUP_ROOT` 下的迁移回滚副本，不是独立备份 |
-| `/tmp` | 每容器 tmpfs scratch，可能 `noexec` |
-| `/opt/dsh`、`/opt/apps/dsh-tavern` | 不可变镜像内容 |
-
-不要把 cache、logs、backup 或 scratch 放回 `/data`；entrypoint 会把旧的 `cache`/`logs` 目录移动一次，并在回滚副本中排除。详见 [data layout](docs/data-layout.md)。
-
-## Forward-auth 边界
-
-可信 HTTPS 入口必须认证每个 HTTP 请求与 WebSocket upgrade，删除客户端提交的身份头，设置唯一、稳定的 subject header，保留公开 Host/Origin，并成为唯一可访问 DSH 的网络 peer。需要单点登录或 MFA 时，可使用 Authentik（`x-authentik-uid`）或 Authelia（`Remote-User`）。不使用 IdP 时，可在 HTTPS 入口启用 [Caddy `basic_auth`](docs/forward-auth.md#caddy-basic_auth-as-an-edge)，移除 `Authorization`，并用 `{http.auth.user.id}` 覆盖 `X-Dsh-User`。
-
-两个 profile 从首个请求起都必须经过 `@soulwhisper/dsh-forward-auth`。插件在路由分发前检查真实 peer CIDR 与 subject allowlist，保护静态资源、源码和原生 manager。其 `connection.authentication` provider 仅为验证通过的请求返回 owner `Peer`。浏览器无需再登录 DSH，也不交换 DSH 原生 cookie。镜像不包含 OIDC client、本地密码库、bootstrap admin 或用户面板。所有允许的 subject 共享一个 DSH owner 的文件、工具、模型与凭据，不是多用户隔离。
-
-认证缺失或失败时拒绝访问，不提供启动令牌或二维码登录后备路径。gate 拒绝任何查询字符串包含 `token` 的请求，包括 WebSocket upgrade。必须把容器日志视为敏感数据。状态日志会报告 `waiting-for-edge`、`active`、限速的拒绝原因，或固定分类的 `broken`。详见 [forward-auth](docs/forward-auth.md)。
-
-## 发布与自动化
-
-只有 `web-<distribution>` 与 `tavern-<version>` 标签会发布。标签必须匹配 `versions.json`、位于 `main`，在原生 amd64/arm64 runner 上构建并 smoke，再合并为一个多架构 index。没有 `latest` 镜像标签、分支发布或 candidate `sha-` 镜像；Web 插件集与 Caveman/RTK 是构建输入，不是发布标签。PR 始终运行必需的静态检查与测试；只有影响镜像/构建输入时才运行原生镜像 smoke；不获取仓库 secrets。同仓库 PR labeler 与定时 label sync 只使用 job 级默认 token（`pull-requests: write` / `issues: write`）；registry push 使用 job 级 `GITHUB_TOKEN` + `packages: write`，release notes 与 cleanup 使用 GitHub App。构建/测试 job 不获取 App 凭据。
-
-Renovate 仅提供提示，从不自动合并。源码 commit、精确补丁/主题哈希、Tavern 锁和 release tag 必须由人工一起更新。
-
-## HA 限制
-
-当前 deployment 是单副本 StatefulSet，`/data` 和 `/workspace` 使用 RWO。DSH 的 session 是进程内状态，只有 per-session `flock`，没有 home 级 leader election，也没有 live-session handoff。不要把副本扩到 2，也不要把共享 RWX home 当作 hot failover。PDB 只保护 voluntary disruption；这是 DSH 的限制，不是 Kubernetes 调参问题。
-
-## 许可与对应源码
-
-本项目原创代码按 [LICENSE](LICENSE) 的 Apache-2.0 发布；上游 MIT 声明保存在 [NOTICE](NOTICE)。Tavern 是 **AGPL-3.0-only**；修改后的源码与构建配方保留在 Tavern 镜像中，认证用户可通过 `/distribution/source.tar.gz` 下载对应源码归档。部署时必须保持该源码提供可用；修改或再分发 Tavern 时履行 AGPL 义务。详见 [regulations](docs/regulations.md) 与 [source build](docs/source-build.md)。
+本项目原创代码使用 [Apache-2.0](LICENSE)，上游许可声明见 [NOTICE](NOTICE)。Tavern 使用 **AGPL-3.0-only**。请向用户明确提供需要认证的 `/distribution/source.tar.gz` 下载入口，保留[对应源码与构建方式](docs/source-build.md)，并遵守[许可要求](docs/regulations.md)。

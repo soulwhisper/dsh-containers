@@ -10,7 +10,7 @@ const mode = process.argv[2];
 const requested = process.argv[3];
 const repository = 'soulwhisper/dsh-containers';
 const sha = process.env.GITHUB_SHA;
-const versions = JSON.parse(await readFile(new URL('../versions.json', import.meta.url), 'utf8'));
+const versions = JSON.parse(await readFile(new URL('../../versions.json', import.meta.url), 'utf8'));
 const releases = {
   web: { tag: versions.release.web.tag, version: versions.distribution },
   tavern: { tag: versions.release.tavern.tag, version: versions.tavern.version },

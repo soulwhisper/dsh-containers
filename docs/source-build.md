@@ -1,106 +1,103 @@
 # Corresponding source
 
-This page describes the complete modified Tavern source and the inputs needed to
-rebuild the Tavern image. It is included in the source archive at
+Tavern users can download `/distribution/source.tar.gz` through the same
+verified HTTPS edge as the application. Make this link visible to users.
+The image stores the archive at `/opt/dsh/source/tavern.tar.gz` and identifies
+the distribution commit in `DSH_SOURCE_URL`. This guide is included at
 `distribution/docs/source-build.md`.
 
 ## What the archive contains
 
 ```text
-tavern.tar.gz
-  dsh-tavern/
-    complete flizzywine/dsh-tavern source at
-    98203e5019c03c1979842134d690c01fd9fdee23
-    (AGPL license, upstream lock, checked-in client output; routes.js is
-    unchanged and hash-verified, and upstream's theme font helper is applied
-    to the host theme at build time)
-  distribution/
-    docker/tavern.Dockerfile
-    docker/runtime/tavern/ (manifest, workspace, lock)
-    docker/profiles/tavern/ (workspace and committed lock)
-    docker/profiles/distribution.patch.yml
-    patches/dsh/ patches/tavern/
-    plugins/forward-auth/ (source, notices, licenses)
-    scripts/entrypoint.sh, materialize-state.mjs, normalize-locks.mjs,
-            materialize-profiles.mjs, floating-bundles.mjs, readiness.mjs,
-            finalize-profile.mjs, link-tavern-core.mjs,
-            seed-tavern-plugins.mjs
-    versions.json, package.json, pnpm-lock.yaml
-    LICENSE, NOTICE, README.md, README.zh-CN.md
-    docs/source-build.md, docs/regulations.md
+dsh-tavern/                        upstream source, license, workspace lock and client output
+distribution/
+  docker/
+    tavern/Dockerfile
+    tavern/runtime/                manifest, workspace and lock
+    tavern/profile/                workspace and lock
+    distribution.patch.yml
+  patches/dsh/
+  patches/tavern/
+  plugins/forward-auth/            source, notices and license
+  scripts/build/
+    materialize-profiles.mjs
+    finalize-profile.mjs
+    link-tavern-core.mjs
+  scripts/runtime/
+    entrypoint.sh
+    materialize-state.mjs
+    normalize-locks.mjs
+    readiness.mjs
+    seed-tavern-plugins.mjs
+  versions.json, package.json, pnpm-lock.yaml
+  LICENSE, NOTICE, README.md, README.zh-CN.md
+  docs/source-build.md, docs/regulations.md
 ```
 
-The archive does **not** contain user state, credentials, `/workspace`, installed
-`node_modules`, Git object databases, test/smoke harnesses, deploy examples, CI
-workflows, general documentation, the repository `.agents/` maintainer skill or
-the Web-only `docker/skills/` source payload. The image retains the Tavern
-checkout at `/opt/apps/dsh-tavern` and the distribution inputs at
-`/opt/dsh/distribution-source`; the authenticated route is
-`/distribution/source.tar.gz` and `DSH_SOURCE_URL` identifies the distribution
-commit.
-
-The archive is Tavern-only and deliberately omits the Web recipe, Web runtime,
-Web profile/plugins, `docker/skills/`, Caveman and RTK. Those are resolved only
-when building the independent Web image; use the published Web digest or the
-Web build recipe in the repository for that release. See [Build](build.md).
+The two trees correspond to `/opt/apps/dsh-tavern` and
+`/opt/dsh/distribution-source` in the image. The archive excludes installed
+`node_modules`, Git databases, credentials, user state, tests, CI and release
+tools, deployment examples and the Web recipe, including `docker/web/skills/`.
+It is a build context, not a backup or a complete offline dependency mirror.
 
 ## Rebuild from the archive
 
-Tavern `3.7-preview.98203e50` is a commit-pinned preview, not the `v3.7` tag.
-It uses DSH `0.4.0-rc.1` at `a27af8b2726eccfcbdbffc1c79b5100248bb81bc`.
-The pinned DSH/Tavern source graph is reproducible from the distribution commit
-identified by `DSH_SOURCE_URL`; rebuild it from the independent Tavern recipe:
+Tavern `3.7-preview.98203e50` uses upstream `main` commit
+`98203e5019c03c1979842134d690c01fd9fdee23`, not the `v3.7` tag. DSH
+`0.4.0-rc.1` corresponds to `a27af8b2726eccfcbdbffc1c79b5100248bb81bc`.
+Neither SHA is the **distribution** revision required by the final stage.
+
+Extract the archive in an empty directory. Set `DSH_SOURCE_URL` in your shell
+to the distribution URL recorded in the original image. From the extracted
+`distribution/` directory, run:
 
 ```bash
-docker buildx build -f docker/tavern.Dockerfile --target tavern \
-  --build-arg IMAGE_REVISION=<that-40-hex-commit> .
+: "${DSH_SOURCE_URL:?Use the source URL from the Tavern image}"
+docker buildx build -f docker/tavern/Dockerfile --target tavern \
+  --build-arg IMAGE_REVISION="${DSH_SOURCE_URL##*/}" \
+  --load -t dsh-tavern:rebuilt .
 ```
 
-The Dockerfile verifies the pinned Tavern commit, installs the committed locks
-with pnpm 11.28.5, verifies the exact route and theme hashes, applies upstream's
-theme font helper to the host theme, retains the full linked source and builds
-the archive. It installs no browser or desktop stack.
+The default recipe fetches and verifies the exact upstream SHA, checks the
+CLI and Node compatibility policy, verifies the route, request-origin and theme
+hashes, and runs upstream's theme font helper against the host package. It uses
+pnpm `11.28.5` and frozen locks. The final image includes a fresh archive.
 
-To rebuild from the already-modified source supplied in the archive without
-redownloading the Tavern Git tree:
+To use the supplied Tavern source **instead of fetching Git**, first copy the
+extracted `dsh-tavern/` to `distribution/local-tavern-source/`. In the
+`tavern-source` stage of `distribution/docker/tavern/Dockerfile`, replace the
+entire `RUN git init ...` instruction, including its final patch command, with:
 
-1. Use `distribution/` as the Docker build context.
-2. Copy `dsh-tavern/` into `distribution/local-tavern-source/`.
-3. In the `tavern-source` stage, replace only the Git
-   init/fetch/checkout commands with a `COPY local-tavern-source/
-   /opt/apps/dsh-tavern/` step. Keep the
-   `node /opt/dsh/patches/tavern/patch-tavern.mjs` invocation after the
-   `COPY` so route/theme hashes are verified and the upstream font helper is
-   applied.
-4. If you change the theme package, update and verify
-   `versions.json.tavern.theme` first.
-5. Keep the later stages, frozen source install and profile locks unchanged.
+```dockerfile
+COPY local-tavern-source/ /opt/apps/dsh-tavern/
+RUN node /opt/dsh/patches/tavern/patch-tavern.mjs
+```
 
-Removing `local-tavern-source/` after the build is fine; it is not part of the
-image archive.
+Keep the other stages and checks intact. Run the build above from
+`distribution/`. Package downloads are still required. If you distribute a
+modified recipe, identify your own distribution revision and include your
+actual changes in the source offer.
 
 ## Locks and maintainer operations
 
-For deliberate dependency changes, regenerate the runtime lock with Node 24.24.0:
+Only regenerate a lock when its dependency graph changes. Use Node `24.24.0`
+and the pinned pnpm from a **repository checkout**. The checkout provides the
+`docker/plugins` symlink for local package resolution; the Dockerfile copies
+`plugins/forward-auth/` directly and does not need that symlink in the archive.
 
 ```bash
-pnpm --dir docker/runtime/tavern install --lockfile-only --ignore-scripts
-```
-
-Regenerate profile locks from the exact in-image absolute source paths:
-
-```bash
-docker buildx build -f docker/tavern.Dockerfile \
+pnpm --dir docker/tavern/runtime install --lockfile-only --ignore-scripts
+docker buildx build -f docker/tavern/Dockerfile \
   --target profile-locks --output type=local,dest=docker .
 ```
 
-Review and commit every changed lock before rebuilding. Startup performs no
-package installation or network fetch. Dependency tarballs remain obtainable
-from the sources and integrity hashes in the included locks.
+The second command generates the seed at its installed absolute paths,
+normalizes the links and exports `docker/tavern/profile/pnpm-lock.yaml`.
+Review and commit the affected locks before rebuilding. Never hand-edit them.
+Startup installs no packages and requires no dependency downloads.
 
 ## Licensing
 
-Distribution Apache-2.0 licensing does not replace the Tavern AGPL license.
-Retain the Tavern `LICENSE`, copyright notices, these source/build inputs and the
-authenticated corresponding-source download when redistributing Tavern. See
-[Licensing](regulations.md).
+The distribution's Apache-2.0 license does not replace Tavern's AGPL-3.0-only
+license. Preserve Tavern's `LICENSE`, notices, complete corresponding source,
+build instructions and authenticated download. See [Licensing](regulations.md).

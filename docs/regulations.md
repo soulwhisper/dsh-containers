@@ -32,7 +32,7 @@ is Apache-2.0; bundled upstream components keep their own licenses.
 | Component | License | Notes |
 | --- | --- | --- |
 | DeepSeek Harness 0.4.0-rc.1 | MIT | Host/manager/app-boot patched at build time; upstream notice retained |
-| DSH Market 1.89.1 | MIT | Managed-runtime bridge patch applied |
+| DSH Market 1.89.1 | MIT | Managed-runtime bridge patch applies to Web only |
 | `dsh-context` 0.101.1 | Apache-2.0 | Web only; packaged LICENSE retained |
 | `dsh-mnemon` 1.0.8 | MIT | Web only; packaged LICENSE retained |
 | `@mnemon-dev/mnemon` 1.0.0 CLI | Apache-2.0 | Web only; installed globally with its LICENSE |
@@ -48,15 +48,15 @@ is Apache-2.0; bundled upstream components keep their own licenses.
 | sharp 0.34.5 + `@img/sharp-libvips-*` 1.2.4 | Apache-2.0; LGPL-3.0-or-later and bundled third-party licenses | Tavern runtime; native dependency of the Tavern asset library; sharp LICENSE and the libvips package README license inventory are retained in the runtime closure |
 | Tavern 3.7-preview.98203e50 | **AGPL-3.0-only** | Not Apache-2.0 or MIT |
 
-Installed dependency trees retain their packaged license files. The root
-[NOTICE](../NOTICE) records the DSH, market, Tavern and inspiration notices. An OCI SBOM is an inventory, not a substitute for those licenses.
+Installed dependency trees retain their packaged license files. An OCI SBOM
+is an inventory, not a substitute for those licenses or the root `NOTICE`.
 The Web image retains the bundled plugins' license/notice files under the
 writable Web profile `node_modules` seed, the global Mnemon CLI package under
 `/usr/local/lib/node_modules/@mnemon-dev/mnemon`, Caveman under the skill seed,
 and RTK under `/usr/local/share/rtk`. Tavern does not include them.
 
 The distribution patches DSH Host/manager/app-boot, verifies the recorded
-Tavern route/theme hashes and applies upstream's installer font-limit helper to
+Tavern route, request-origin and theme hashes and applies the upstream font helper to
 the host theme. The Tavern route source is not modified. Those changes are not
 upstream endorsements.
 
@@ -70,7 +70,7 @@ The Tavern image retains:
 - an authenticated archive at `/opt/dsh/source/tavern.tar.gz`, served at
   `/distribution/source.tar.gz` through the mandatory forward-auth gate;
 - `DSH_SOURCE_URL`, identifying the distribution revision;
-- the exact route/theme hashes in `versions.json`.
+- the exact route, request-origin and theme hashes in `versions.json`.
 
 The archive contains the Tavern source and the whitelisted distribution build
 inputs, including `distribution/docs/source-build.md` and
@@ -78,14 +78,11 @@ inputs, including `distribution/docs/source-build.md` and
 workspace data, installed `node_modules`, Git object databases, test/smoke
 harnesses, deploy examples or CI workflows.
 
-The authenticated download route is served at `/distribution/source.tar.gz`.
-The image deliberately does not inject a notice into the Tavern index because
-that injection did not work; the route itself is the corresponding-source offer.
-Operators must make it visibly available to network users, for example by linking
-the authenticated route from their deployment UI or documentation. If you modify
-or redistribute Tavern, preserve the AGPL license, notices, complete
-corresponding source, build recipe and corresponding-source download. Distribution Apache-2.0 licensing does not replace the
-Tavern AGPL license. See [Corresponding source](source-build.md).
+Make the authenticated download visible to network users, for example by
+linking `/distribution/source.tar.gz` from your deployment UI or user guide.
+The image does not add a link to the upstream UI. If you modify or redistribute
+Tavern, retain the AGPL license, notices, complete corresponding source, build
+recipe and download. See [Corresponding source](source-build.md).
 
 ## Reproducibility and attestations
 
@@ -93,11 +90,10 @@ The build pins Node, pnpm, DSH/Tavern sources, patches, theme files and the
 Tavern profile/runtime locks. Web top-level plugin versions are exact pins in
 the profile recipe, but the Web runtime/profile has no lock, so transitive
 dependencies and the Caveman/RTK release tags are resolved at build time.
-Exact-bytes reproduction therefore requires the same upstream state or the
-published image digest; Tavern remains fully locked. Do not assume a release
-index has BuildKit provenance or an SBOM attestation attached. Verify deployments
-by digest and preserve the previous digest plus volume snapshots. Do not describe
-an unrun local build as a certified release.
+Dependency locks alone do not guarantee a byte-identical image. Use the
+published digest to retrieve the tested artifact. Do not assume a release
+index has BuildKit provenance or an SBOM attestation attached. Preserve the
+previous digest and matching volume snapshots.
 
 ## Secrets and user data
 

@@ -1,0 +1,9 @@
+{
+  "dsh-context": "0.101.1",
+  "dsh-mnemon": "1.0.8",
+  "@michengai/dsh-automation": "1.2.5",
+  "@xmanrui/dsh-im": "5.16.1",
+  "dsh-better-sidebar": "0.37.0",
+  "@linxin666/dsh-ssh": "0.4.41",
+  "dsh-session-manager": "0.8.5"
+}

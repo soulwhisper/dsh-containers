@@ -12,24 +12,21 @@ const STATUS_INTERVAL_MS = 60_000;
 const DENIAL_HINTS = {
   'disposed': 'gate is stopping',
   'duplicate-cookie': 'edge forwarded duplicate Cookie headers',
-  'duplicate-identity': 'edge injected duplicate identity headers',
+  'duplicate-identity': 'overwrite the identity header at the edge instead of appending it',
   'duplicate-origin': 'edge forwarded duplicate Origin headers',
   'identity-mismatch': 'identity header was coalesced or rewritten',
   'invalid-host': 'request does not have exactly one Host header',
   'invalid-request': 'request headers are malformed',
   'invalid-subject': 'identity header has an invalid subject format',
-  'missing-identity': 'edge/provider has not injected a subject',
-  'native-fence': 'native Host/Origin fence rejected the request',
-  'unknown-subject': 'subject is not in the allowlist',
-  'untrusted-peer': 'request did not come from a trusted edge peer',
-  'upstream-token': 'upstream launch-token URL is blocked',
+  'missing-identity': 'check that the edge sets the header named by DSH_FORWARD_AUTH_HEADER on HTTP and upgrades',
+  'native-fence': 'preserve Host and Origin and check DSH_PUBLIC_URL and DSH_TRUSTED_HOSTS',
+  'unknown-subject': 'check the edge subject against DSH_FORWARD_AUTH_ALLOWED_SUBJECTS',
+  'untrusted-peer': 'check the TCP peer in DSH_FORWARD_AUTH_TRUSTED_PROXY_CIDRS, not X-Forwarded-For',
+  'upstream-token': 'open the public HTTPS URL without a token query parameter',
 };
 
 function loggerFor() {
-  // The DSH profile logger's info level is not guaranteed to reach container
-  // stdout. Authentication state must be visible to operators even when the
-  // profile log level suppresses info, so use stderr with fixed, secret-free
-  // lines. This is the same stream Docker/Kubernetes collect.
+  // Profile log levels can hide info; write only fixed diagnostics to stderr.
   const write = message => {
     try { console.error(message); } catch { /* status logging must not affect admission */ }
   };

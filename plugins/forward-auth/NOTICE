@@ -36,10 +36,12 @@ distribution-forward-auth to requiredStartupEntryIds, the native required-entry
 policy (Loader has no required:true row property).
 
 DSH_FORWARD_AUTH_HEADER is mandatory and names exactly one request header that
-the trusted edge injects. Authentik commonly uses x-authentik-uid; Authelia can
-use Remote-User. The header is configurable; no provider-specific path is
-assumed. DSH_FORWARD_AUTH_ALLOWED_SUBJECTS is a mandatory comma-separated stable
-subject allowlist. DSH_FORWARD_AUTH_TRUSTED_PROXY_CIDRS is a mandatory
+the trusted edge overwrites on every HTTP request and WebSocket upgrade.
+Authentik commonly uses x-authentik-uid; Authelia can use Remote-User.
+With Caddy HTTPS basic_auth, remove Authorization and set X-Dsh-User to the
+authenticated username. Keep password verification at the edge.
+DSH_FORWARD_AUTH_ALLOWED_SUBJECTS is a mandatory comma-separated allowlist of
+stable subjects. DSH_FORWARD_AUTH_TRUSTED_PROXY_CIDRS is a mandatory
 comma-separated concrete IP CIDR set; no forwarded address header is trusted.
 Mapped IPv6 peers match IPv4 CIDRs; write mapped networks as native IPv4 CIDRs.
 Duplicate or malformed identity, Host, Origin and Cookie headers fail closed.

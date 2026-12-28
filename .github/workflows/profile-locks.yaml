@@ -22,7 +22,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if test -s docker/profiles/tavern/pnpm-lock.yaml; then
+          if test -s docker/tavern/profile/pnpm-lock.yaml; then
             echo 'generate=false' >> "$GITHUB_OUTPUT"
           else
             echo 'generate=true' >> "$GITHUB_OUTPUT"
@@ -37,7 +37,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
-          file: docker/tavern.Dockerfile
+          file: docker/tavern/Dockerfile
           target: profile-locks
           platforms: linux/amd64
           outputs: type=local,dest=profile-lock-export
@@ -47,7 +47,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: profile-locks
-          path: profile-lock-export/profiles/*/pnpm-lock.yaml
+          path: profile-lock-export/tavern/profile/pnpm-lock.yaml
           if-no-files-found: error
           retention-days: 7
       # No branch writes, PR creation, auto-merge, final-image build or publication.

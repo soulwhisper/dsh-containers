@@ -10,11 +10,11 @@ import { chromium } from 'playwright';
 
 const images = process.argv.slice(2);
 if (images.length === 0) {
-  console.error('Usage: node scripts/smoke.mjs WEB_IMAGE [TAVERN_IMAGE]');
+  console.error('Usage: node scripts/smoke.mjs IMAGE [IMAGE ...] (use locally loaded Web or Tavern candidates)');
   process.exit(2);
 }
-const probe = await readFile(new URL('./verify-runtime.mjs', import.meta.url), 'utf8');
-const edgeSource = await readFile(new URL('./verify-edge.mjs', import.meta.url), 'utf8');
+const probe = await readFile(new URL('./ci/verify-runtime.mjs', import.meta.url), 'utf8');
+const edgeSource = await readFile(new URL('./ci/verify-edge.mjs', import.meta.url), 'utf8');
 const prefix = `dsh-smoke-${randomBytes(6).toString('hex')}`;
 const containers = [];
 const volumes = [];

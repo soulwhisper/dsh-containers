@@ -413,9 +413,19 @@ async function runtime() {
     }
   }
   if (profile === 'web') {
-    check(manifest.dependencies['dsh-context'] === '0.101.1', 'Bundled dsh-context release');
-    check(manifest.dependencies['@linxin666/dsh-ssh'] === '0.4.41', 'Bundled SSH plugin');
-    check(manifest.dependencies['dsh-session-manager'] === '0.8.5', 'Bundled session-manager plugin');
+    const pins = JSON.parse(await readFile('/opt/dsh/distribution-source/docker/web/profile/bundles.json', 'utf8'));
+    for (const [name, version] of Object.entries(pins)) {
+      const installed = JSON.parse(await readFile(`/data/dsh/profiles/web/node_modules/${name}/package.json`, 'utf8'));
+      check(manifest.dependencies[name] === version && manifest.dsh.profile.bundles.includes(name)
+        && installed.name === name && installed.version === version, `Web seed matches the reviewed ${name} release`);
+      if (name === 'dsh-context') {
+        check(!!installed.dsh?.bundle, 'dsh-context declares a DSH bundle');
+        const releases = installed.dsh.compatibility?.dshReleases;
+        const { dsh } = JSON.parse(await readFile('/opt/dsh/versions.json', 'utf8'));
+        check(!releases || !Object.keys(releases).length || Object.hasOwn(releases, dsh.version),
+          'dsh-context release compatibility includes this DSH version');
+      }
+    }
     check((await stat('/data/memory')).isDirectory(), 'Durable memory root exists');
     check((await stat('/usr/local/bin/mnemon')).isFile(), 'Bundled Mnemon CLI');
     const mnemon = spawnSync('/usr/local/bin/mnemon', ['--version'], { encoding: 'utf8' });
@@ -433,11 +443,12 @@ async function runtime() {
     check((await stat('/opt/dsh/seed/skills/caveman/SKILL.md')).isFile(), 'Caveman skill seed');
     check((await stat('/opt/dsh/seed/skills/caveman/LICENSE')).isFile(), 'Caveman license retained');
     check((await stat('/opt/dsh/seed/skills/caveman/NOTICE')).isFile(), 'Caveman notice retained');
-    check((await stat('/opt/dsh/distribution-source/docker/skills/rtk/SKILL.md')).isFile(), 'Web skill source payload');
+    check((await stat('/opt/dsh/distribution-source/docker/web/skills/rtk/SKILL.md')).isFile(), 'Web skill source payload');
+    check(await absent('/opt/dsh/distribution-source/docker/tavern'), 'Web excludes the Tavern recipe');
     check((await stat('/usr/local/share/rtk/LICENSE')).isFile(), 'RTK license retained');
     check(spawnSync('/usr/local/bin/rtk', ['--version'], { encoding: 'utf8' }).status === 0, 'RTK binary runs');
   } else {
-    for (const path of ['/opt/dsh/seed/skills', '/opt/dsh/distribution-source/docker/skills',
+    for (const path of ['/opt/dsh/seed/skills', '/opt/dsh/distribution-source/docker/web',
       '/usr/local/bin/rtk', '/usr/local/share/rtk', '/opt/dsh/runtime/node_modules/dsh-context']) {
       check(await absent(path), `Tavern excludes Web optional asset ${path}`);
     }
@@ -463,13 +474,23 @@ async function runtime() {
     const archive = spawnSync('tar', ['-tzf', process.env.DSH_SOURCE_ARCHIVE], { encoding: 'utf8' });
     check(archive.status === 0 && archive.stdout.includes('dsh-tavern/LICENSE')
       && archive.stdout.includes('dsh-tavern/tavern-plugin/src/')
-      && archive.stdout.includes('distribution/docker/tavern.Dockerfile')
+      && archive.stdout.includes('distribution/docker/tavern/Dockerfile')
+      && archive.stdout.includes('distribution/docker/tavern/runtime/pnpm-lock.yaml')
+      && archive.stdout.includes('distribution/docker/tavern/profile/pnpm-lock.yaml')
+      && archive.stdout.includes('distribution/docker/distribution.patch.yml')
+      && archive.stdout.includes('distribution/scripts/build/materialize-profiles.mjs')
+      && archive.stdout.includes('distribution/scripts/build/link-tavern-core.mjs')
+      && archive.stdout.includes('distribution/scripts/runtime/entrypoint.sh')
+      && archive.stdout.includes('distribution/scripts/runtime/seed-tavern-plugins.mjs')
       && archive.stdout.includes('distribution/docs/source-build.md')
       && archive.stdout.includes('distribution/docs/regulations.md')
       && archive.stdout.includes('distribution/patches/dsh/patch-host.mjs')
       && archive.stdout.includes('distribution/patches/tavern/patch-tavern.mjs')
       && !archive.stdout.includes('distribution/patches/wrongbook/')
-      && !archive.stdout.includes('distribution/scripts/seed-tavern-tools.mjs')
+      && !archive.stdout.includes('distribution/docker/web/')
+      && !archive.stdout.includes('distribution/scripts/ci/')
+      && !archive.stdout.includes('distribution/scripts/release/')
+      && !archive.stdout.includes('distribution/scripts/runtime/seed-tavern-tools.mjs')
       && !archive.stdout.includes('distribution/test/')
       && !archive.stdout.includes('distribution/scripts/smoke.mjs')
       && !archive.stdout.includes('distribution/deploy/')

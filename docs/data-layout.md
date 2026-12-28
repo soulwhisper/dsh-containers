@@ -48,7 +48,7 @@ captured at one consistent point. Encrypt the archive and restrict access.
 
 The legacy `/data/dsh-migrations` path is retained only as the default fallback
 for non-image callers/tests. In the image, `DSH_BACKUP_ROOT=/backups` is
-explicit, and `scripts/materialize-state.mjs` rejects a backup root inside
+explicit, and `scripts/runtime/materialize-state.mjs` rejects a backup root inside
 `DSH_HOME`.
 
 ## Memory
@@ -58,7 +58,7 @@ The bundled `dsh-mnemon` profile defaults to `storageScope: custom` with
 overlay replaces the whole Mnemon configuration, so keep `dataDir` under
 `/data` if you override it; otherwise memory can fall outside the backup.
 Memory is durable user data inside `/data`, not plugin code. Back it up with
-`/data/dsh` and `/workspace` at the same point. `remoteAccess: trusted-host`
+`/data/dsh`, `/data/home` and `/workspace` at the same point. `remoteAccess: trusted-host`
 is set in the Web profile so a trusted-edge session can manage memory; it does
 not replace forward-auth.
 
@@ -136,9 +136,8 @@ skill root.
   part of the primary backup or be mistaken for an independent backup.
 - `/workspace` is user data with a different size and snapshot cadence. It stays
   on its own volume, but backup consistency with `/data/dsh` still matters.
-- `/data/dsh` and `/data/home` share one PVC to keep a single-owner snapshot
-  simple. They can be split into separate PVCs later, but then backups must be
-  coordinated and restored together.
+- `/data/dsh`, `/data/home` and `/data/memory` share one volume so a snapshot
+  covers all three. Coordinate it with the `/workspace` snapshot.
 
 ## Startup migration
 
@@ -170,7 +169,7 @@ start is not proof of state correctness.
 
 ## Capacity guidance
 
-Size `/data` for profiles, user plugins, sessions, attachments and Tavern data.
+Size `/data` for profiles, user plugins, sessions, attachments, memory and Tavern data.
 Size `/workspace` independently for project data. Size `/cache` for package and
 attachment caches, `/logs` for the desired retention, and `/backups` for one
 migration copy plus headroom. Cache and logs are disposable; do not let them

@@ -24,21 +24,21 @@ availability. -->
 
 - [ ] `node scripts/verify.mjs`
 - [ ] `node --test test/*.test.mjs`
-- [ ] `node scripts/smoke.mjs dsh-web:local dsh-tavern:local` (when runtime, image, patch or dependency pins changed; mount `/data`, `/workspace`, `/cache`, `/logs` and `/backups` as in `docs/data-layout.md`)
-- [ ] `docker buildx build -f docker/web.Dockerfile --target web ...` and `-f docker/tavern.Dockerfile --target tavern ...` (when build inputs changed)
-- [ ] Tavern profile lock was generated, normalized and reviewed — never hand-edited (Web has no committed lock; publish its digest)
+- [ ] Link the current head's `CI checks passed` and native Web/Tavern amd64 + arm64 image smoke for image-input changes. For a skipped matrix, explain why.
+- [ ] Check direct runtime field tests when changing a runtime or patch.
+- [ ] If the Tavern graph changed, regenerate and review the affected locks. Web has no committed runtime or profile lock.
 
 ## Release impact
 
 - [ ] No image or release-tag change
 - [ ] Web image/tag updated: `web-<distribution>` / `dsh-web:<distribution>`
-- [ ] Tavern image/tag updated: `tavern-<tavern-version>` / `dsh-tavern:<tavern-version>` (preview `3.7-preview.98203e50` identifies commit `98203e50`, not an upstream `v3.7` tag)
+- [ ] Tavern image/tag updated: `tavern-<version>` / `dsh-tavern:<version>` (preview suffix matches the reviewed DSH 0.4-compatible `main` commit)
 - [ ] `versions.json` version, commit, hashes, release tag and docs move together
 
 ## Checklist
 
 - [ ] Human review requested; no `automerge` or direct push to `main`
-- [ ] No secrets, UIDs, credentials or private keys in code, logs or images
+- [ ] No deployment secrets, real owner subjects or private keys in code, logs or images
 - [ ] Forward-auth fails closed: every HTTP request and WebSocket upgrade requires edge approval via verified SSO or HTTPS `basic_auth`; no DSH login, token or QR fallback
 - [ ] Header/CIDR changes follow `docs/forward-auth.md` and test that a launch-token URL cannot bypass the edge
 - [ ] Upstream exact-hash patches and theme hashes were re-based deliberately, not loosened

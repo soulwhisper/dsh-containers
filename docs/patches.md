@@ -1,8 +1,10 @@
 # Upstream patches
 
-Every patch modifies a pinned upstream artifact at image build time. No vendored
-upstream source is edited in place and no patch is applied at runtime. A hash or
-anchor mismatch is a build failure.
+Each image verifies and patches its own dependencies at build time. A version,
+hash or anchor mismatch stops the build. Host and Market patchers replace local
+directory entries rather than writing through pnpm hardlinks: patching Web
+must not change another installation that shares its store. No patch runs at
+startup.
 
 ## Patch set
 
@@ -10,7 +12,7 @@ anchor mismatch is a build failure.
 | --- | --- | --- |
 | `patches/dsh/patch-host.mjs` | DSH `0.4.0-rc.1` (both images) | Adds the mandatory pre-dispatch gate, startup-readiness marker and manager protection. Verifies exact host, types, manager and boot inputs. |
 | `patches/market/patch-market.mjs` | dshmarket `1.89.1` | Gives the Web market an `OfficialDesktopRuntime` backed by `pluginManager`, so package operations use manager admission instead of the CLI path. |
-| `patches/tavern/patch-tavern.mjs` | Tavern preview commit `98203e5019c03c1979842134d690c01fd9fdee23` | Verifies the exact same-origin route gate and theme hashes, then runs upstream's installer font helper (`bin/theme-font-limit.mjs`). The route source is unmodified. |
+| `patches/tavern/patch-tavern.mjs` | Tavern preview commit `98203e5019c03c1979842134d690c01fd9fdee23` | Checks the upstream CLI policy, route, request-origin and theme hashes, then runs the upstream theme font helper. |
 | Tavern sidebar | `dsh-better-sidebar@0.36.0` | Pinned in the Tavern profile lock. Preserve pre-resume thread history when changing this pin. |
 
 ## Why each patch exists
@@ -51,39 +53,37 @@ disposes it with the routes. It does not add a second package manager.
 
 ### Tavern compatibility
 
-Tavern `3.7-preview.98203e50` rejects cross-origin calls in its route gate, including the
-same-origin requirement for paid voice and asset-generation routes. The
-distribution does not modify `routes.js`: it pins the exact file hash and
-verifies those gate anchors at build time. A hash or anchor mismatch fails the
-build rather than silently dropping the fence.
+Run the pinned workspace's `assertCompatibleDshVersion` with the shared DSH
+version, CLI mode, actual Node version and `keepCliRuntime: true`. The build
+verifies `routes.js` against `routesSha256` and `request-origin.js` against
+`originSha256` from `versions.json`. It also checks the same-origin conditions
+for paid voice and asset generation. Neither source file is modified.
 
 The font change is upstream installer behavior, not a distribution-authored
 patch: upstream `bin/profile-installation.mjs` calls `bin/theme-font-limit.mjs`
 after resolving the host theme. This container builds the profile itself, so
 the build applies the same helper. The theme package name/version and the exact
 `lib/index.js` and `lib/client.js` hashes are verified first; a hash mismatch
-fails the build instead of applying the helper to drifted bytes. `routes.js` is
-not modified.
+fails the build instead of applying the helper to drifted bytes.
 
 ### Sidebar history fix
 
-Older Tavern profiles patched `dsh-better-sidebar` because DSH marked the seed
-boundary with `{ inherited: true }` and appended a plain `session/end-seed` on
-every resume. Cutting at the last marker dropped the thread's earlier history.
-The pnpm patch selected the inherited marker first. This was a data-loss fix,
-not a security boundary. Check that history survives a resume when updating
-the Tavern sidebar independently of Web's `0.37.0`.
+Tavern's `hostLinePackages` selects the sidebar version and patch for the
+pinned DSH line. The profile builder checks them against
+`docker/tavern/profile/pnpm-workspace.yaml` before copying the upstream patch.
+It prefers the inherited seed boundary to later `session/end-seed` markers so
+a resume does not hide earlier thread history. Test a resumed thread when
+updating this patch. Web selects its sidebar independently.
 
 ## Updating upstream
 
 1. Update the version/commit and all coupled hashes in `versions.json`.
 2. Recompute the exact source hashes and rebase only the local change.
-3. Re-check the route gate and theme anchors against the new source. Port or
-   remove a patch when its anchor no longer matches; never weaken the check.
-4. Update the Tavern runtime/profile locks if that dependency graph changed;
-   Web is build-resolved and has no committed lock.
-5. Rebuild both images and run `node scripts/verify.mjs`,
-   `node --test test/*.test.mjs` and the final-image smoke.
+3. Review CLI compatibility, the route and origin checks and the theme anchors.
+   Port or remove a patch when the upstream behavior changes; never weaken a check.
+4. Regenerate the affected Tavern locks if its dependency graph changed.
+5. Run `node scripts/verify.mjs` and `node --test test/*.test.mjs`. Require
+   both images to pass native build and smoke in CI.
 6. For Tavern, rebuild the source archive and verify the authenticated download
    still contains the modified source and build recipe.
 

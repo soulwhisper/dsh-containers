@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// Both recipes install the selected build scripts in /opt/dsh/scripts.
 const root = fileURLToPath(new URL('../', import.meta.url));
 const versions = JSON.parse(await readFile(join(root, 'versions.json'), 'utf8'));
 const seed = process.env.DSH_SEED_DIR ?? '/opt/dsh/seed';
@@ -26,26 +27,14 @@ for (const profile of ['web', 'tavern'].filter(name => !process.env.DSH_BUILD_PR
   const dir = join(seed, 'profiles', profile);
   await mkdir(dir, { recursive: true });
   const dependencies = Object.fromEntries(base.map(name => [name, link(name)]));
-  const bundles = [...base];
-  const manifest = {
-    name: `dsh-profile-${profile}`, private: true,
-    packageManager: `pnpm@${versions.pnpm}`,
-    dependencies, dsh: { profile: { bundles } },
-  };
-  const workspace = YAML.parse(await readFile(join(root, 'profiles', profile, 'pnpm-workspace.yaml'), 'utf8'));
+  const recipe = join(root, 'profiles', profile);
+  const workspace = YAML.parse(await readFile(join(recipe, 'pnpm-workspace.yaml'), 'utf8'));
   workspace.overrides = overrides;
   if (profile === 'web') {
     dependencies.dshmarket = link('dshmarket');
-    dependencies['dsh-context'] = '0.101.1';
-    dependencies['dsh-mnemon'] = '1.0.8';
-    dependencies['@michengai/dsh-automation'] = '1.2.5';
-    dependencies['@xmanrui/dsh-im'] = '5.16.1';
-    dependencies['dsh-better-sidebar'] = '0.37.0';
-    dependencies['@linxin666/dsh-ssh'] = '0.4.41';
-    dependencies['dsh-session-manager'] = '0.8.5';
-    bundles.push('dshmarket', 'dsh-context', 'dsh-mnemon', '@michengai/dsh-automation', '@xmanrui/dsh-im', 'dsh-better-sidebar', '@linxin666/dsh-ssh', 'dsh-session-manager');
-    await cp(`${root}profiles/web/cordis.patch.yml`, join(dir, 'cordis.patch.yml'));
-    await cp(`${root}profiles/web/compatibility.json`, join(dir, 'compatibility.json'));
+    Object.assign(dependencies, JSON.parse(await readFile(join(recipe, 'bundles.json'), 'utf8')));
+    await cp(join(recipe, 'cordis.patch.yml'), join(dir, 'cordis.patch.yml'));
+    await cp(join(recipe, 'compatibility.json'), join(dir, 'compatibility.json'));
   } else {
     const { hostLinePackages } = await import(`${source}/bin/dsh-compatibility.mjs`);
     const sidebar = hostLinePackages(versions.dsh.version)['dsh-better-sidebar'];
@@ -59,16 +48,24 @@ for (const profile of ['web', 'tavern'].filter(name => !process.env.DSH_BUILD_PR
     dependencies['dsh-asset-library'] = `link:${source}/tavern-plugin/packages/dsh-asset-library`;
     dependencies['dsh-tavern-stage'] = `link:${source}/tavern-plugin/packages/dsh-tavern-stage`;
     dependencies['dsh-tavern-tts'] = `link:${source}/tavern-plugin/packages/dsh-tavern-tts`;
-    bundles.push('dsh-better-sidebar', 'dsh-dream-skin', 'dsh-tavern-plugin', 'dsh-tavern-remote',
-      'dsh-asset-library', 'dsh-tavern-stage', 'dsh-tavern-tts');
-    manifest.dshTavern = {
-      source, dataRoot: '/data/dsh/profile-data/tavern/data', host: 'cli',
-      dshVersion: versions.dsh.version, managedBundles: [...bundles],
-      managedDependencies: Object.keys(dependencies), profileConfigurationVersion: 1,
-    };
     await cp(`${source}/cordis.patch.yml`, join(dir, 'cordis.patch.yml'));
     await mkdir(join(dir, 'patches'), { recursive: true });
     await cp(join(source, sidebar.patch), join(dir, sidebar.patch));
+  }
+  // Every direct dependency is a bundle. Preserve declaration order, including
+  // the required base before optional Web or manager-protected Tavern bundles.
+  const bundles = Object.keys(dependencies);
+  const manifest = {
+    name: `dsh-profile-${profile}`, private: true,
+    packageManager: `pnpm@${versions.pnpm}`,
+    dependencies, dsh: { profile: { bundles } },
+  };
+  if (profile === 'tavern') {
+    manifest.dshTavern = {
+      source, dataRoot: '/data/dsh/profile-data/tavern/data', host: 'cli',
+      dshVersion: versions.dsh.version, managedBundles: bundles,
+      managedDependencies: bundles, profileConfigurationVersion: 1,
+    };
   }
   await writeFile(join(dir, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
   await writeFile(join(dir, 'pnpm-workspace.yaml'), YAML.stringify(workspace));

@@ -6,10 +6,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import YAML from 'yaml';
-import { materializeState, mergeManifest, mergeLock, migrateOverlay } from '../scripts/materialize-state.mjs';
-import { normalizeLockText, relativeLinkCount } from '../scripts/normalize-locks.mjs';
-import { stableImmutableTarget } from '../scripts/finalize-profile.mjs';
-import { addFloatingBundles, verifyFloatingBundles } from '../scripts/floating-bundles.mjs';
+import { materializeState, mergeManifest, mergeLock, migrateOverlay } from '../scripts/runtime/materialize-state.mjs';
+import { normalizeLockText, relativeLinkCount } from '../scripts/runtime/normalize-locks.mjs';
+import { stableImmutableTarget } from '../scripts/build/finalize-profile.mjs';
 import { verifyRoutes, verifyTheme } from '../patches/tavern/patch-tavern.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -45,29 +44,36 @@ async function fixture(t) {
   return { dir, home, seed, profile: 'web', legacy: join(dir, 'absent-legacy'), runtimeManifest };
 }
 
-test('floating bundles stay profile-owned and verified before image publication', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'dsh-floating-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  await writeFile(join(dir, 'package.json'), JSON.stringify({
-    dependencies: {}, dsh: { profile: { bundles: [] } },
-  }));
-  await addFloatingBundles(dir, 'web');
-  const manifest = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
-  assert.equal(manifest.dependencies['dsh-context'], 'latest');
-  assert.equal(manifest.dependencies['@deepseek-ai/dsh-session'], 'link:/opt/dsh/runtime/node_modules/@deepseek-ai/dsh-session');
-  assert.equal(manifest.dependencies['@deepseek-ai/schemastery'], 'link:/opt/dsh/runtime/node_modules/@deepseek-ai/schemastery');
-  assert.deepEqual(manifest.dsh.profile.bundles, ['dsh-context']);
-  await mkdir(join(dir, 'node_modules/dsh-context'), { recursive: true });
-  await writeFile(join(dir, 'node_modules/dsh-context/package.json'), JSON.stringify({
-    name: 'dsh-context', version: 'test',
-    dsh: { bundle: { patch: './cordis.patch.yml' }, compatibility: { dshReleases: { '0.2.1-rc.2': 'compatible' } } },
-  }));
-  await verifyFloatingBundles(dir, 'web', '0.2.1-rc.2');
-  await assert.rejects(verifyFloatingBundles(dir, 'web', '9.9.9'), /no compatibility declaration/u);
-  await writeFile(join(dir, 'node_modules/dsh-context/package.json'), JSON.stringify({
-    name: 'dsh-context', version: 'test',
-  }));
-  await assert.rejects(verifyFloatingBundles(dir, 'web'), /no longer declares dsh\.bundle/u);
+test('removing a seeded Web plugin survives restart without removing the required gate', async t => {
+  const options = await fixture(t);
+  const seed = join(options.seed, 'profiles/web');
+  const plugin = 'dsh-context';
+  const pins = JSON.parse(await readFile(join(root, 'docker/web/profile/bundles.json'), 'utf8'));
+  const manifest = makeManifest();
+  manifest.dependencies[plugin] = pins[plugin];
+  manifest.dsh.profile.bundles.push(plugin);
+  await writeFile(join(seed, 'package.json'), JSON.stringify(manifest));
+  await mkdir(join(seed, 'node_modules', plugin));
+  await writeFile(join(seed, 'node_modules', plugin, 'package.json'), JSON.stringify({ name: plugin, version: pins[plugin] }));
+  assert.equal((await materializeState(options)).action, 'seeded');
+  const profile = join(options.home, 'profiles/web');
+  const installed = join(profile, 'node_modules', plugin);
+  assert.equal((await lstat(installed)).isDirectory(), true);
+
+  const manifestPath = join(profile, 'package.json');
+  const current = JSON.parse(await readFile(manifestPath, 'utf8'));
+  assert.equal(current.dependencies[plugin], pins[plugin]);
+  delete current.dependencies[plugin];
+  current.dsh.profile.bundles = current.dsh.profile.bundles.filter(name => name !== plugin);
+  await writeFile(manifestPath, JSON.stringify(current));
+  await rm(installed, { recursive: true });
+  assert.equal((await materializeState(options)).action, 'unchanged');
+  const after = JSON.parse(await readFile(manifestPath, 'utf8'));
+  assert.equal(Object.hasOwn(after.dependencies, plugin), false);
+  assert.equal(after.dsh.profile.bundles.includes(plugin), false);
+  await assert.rejects(lstat(installed), { code: 'ENOENT' });
+  assert.equal(await readlink(join(profile, 'node_modules/@soulwhisper/dsh-forward-auth')),
+    '/opt/dsh/runtime/node_modules/@soulwhisper/dsh-forward-auth');
 });
 
 test('new state is seeded once, then user mutations remain untouched', async t => {

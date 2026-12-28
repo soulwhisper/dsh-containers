@@ -1,5 +1,5 @@
-Bundled skill recommendations
-============================
+Web skill recommendations
+=========================
 
 Add recommended skills here as either:
 
@@ -16,12 +16,11 @@ bundles are copied into `$DSH_HOME/skills`; users may edit or delete them. They
 are not scanned from `/opt`, are not part of the mandatory auth boundary, and
 are not restored on every restart.
 
-`rtk/SKILL.md` is maintained in this repository. The `caveman` skill is fetched
-at image-build time from the latest `JuliusBrussee/caveman` GitHub release tag
-(not the moving `main` branch); its `SOURCE`, `LICENSE` and `NOTICE` files are
-included in the seed. These optional assets are
-not version-pinned or tracked by Renovate. The image digest is the
-reproducibility boundary.
+`rtk/SKILL.md` is maintained here. The Web build downloads the checksum-verified
+RTK OSS binary separately. It also fetches the `caveman` skill from the latest
+`JuliusBrussee/caveman` GitHub release tag (not `main`) and retains its `SOURCE`,
+`LICENSE` and `NOTICE` in the seed. Use the published image digest to select
+the exact build.
 
 Do not put README.md here: the provider treats top-level `.md` files as flat
 skill candidates and rejects them for missing frontmatter. This README has no

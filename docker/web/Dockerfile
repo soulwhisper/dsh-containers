@@ -1,6 +1,5 @@
 # syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
-# Independent Web release recipe. It intentionally shares no stage with
-# tavern.Dockerfile: Web plugins remain independent of the Tavern source tree.
+# Build from the repository root. Web resolves its own runtime and profile.
 ARG NODE_IMAGE=node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6
 FROM ${NODE_IMAGE} AS tools
 ENV PNPM_HOME=/usr/local/share/pnpm \
@@ -18,26 +17,25 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Web-only audit/source payload.
 FROM scratch AS distribution-source
-COPY docker/web.Dockerfile /docker/web.Dockerfile
-COPY docker/runtime/web /docker/runtime/web
-COPY docker/profiles/web /docker/profiles/web
-COPY docker/profiles/distribution.patch.yml /docker/profiles/distribution.patch.yml
+COPY docker/web/Dockerfile /docker/web/Dockerfile
+COPY docker/web/runtime /docker/web/runtime
+COPY docker/web/profile /docker/web/profile
+COPY docker/distribution.patch.yml /docker/distribution.patch.yml
 COPY patches/dsh /patches/dsh
 COPY patches/market /patches/market
 COPY plugins/forward-auth /plugins/forward-auth
-COPY --chmod=0755 scripts/entrypoint.sh /scripts/entrypoint.sh
-COPY scripts/materialize-state.mjs scripts/normalize-locks.mjs \
-     scripts/materialize-profiles.mjs scripts/floating-bundles.mjs \
-     scripts/readiness.mjs scripts/finalize-profile.mjs /scripts/
+COPY --chmod=0755 scripts/runtime/entrypoint.sh /scripts/runtime/entrypoint.sh
+COPY scripts/runtime/materialize-state.mjs scripts/runtime/normalize-locks.mjs \
+     scripts/runtime/readiness.mjs /scripts/runtime/
+COPY scripts/build/materialize-profiles.mjs scripts/build/finalize-profile.mjs /scripts/build/
 COPY versions.json package.json pnpm-lock.yaml LICENSE NOTICE README.md README.zh-CN.md /
 COPY docs/source-build.md docs/regulations.md /docs/
 
 FROM tools AS runtime-build
 ARG TARGETARCH
-# Web runtime is deliberately not lock-pinned: the plugin set is
-# resolved at image-build time and the published digest is the boundary.
+# Keep file:../../plugins/forward-auth valid in the checkout and the image.
 WORKDIR /opt/dsh/docker/runtime
-COPY docker/runtime/web/package.json docker/runtime/web/pnpm-workspace.yaml ./
+COPY docker/web/runtime/package.json docker/web/runtime/pnpm-workspace.yaml ./
 COPY plugins/forward-auth /opt/dsh/plugins/forward-auth
 COPY patches/dsh /opt/dsh/patches/dsh
 RUN pnpm install --no-frozen-lockfile --prod \
@@ -49,19 +47,16 @@ RUN pnpm install --no-frozen-lockfile --prod \
     && ln -s /opt/dsh/docker/runtime /opt/dsh/runtime
 RUN node -e "const {createRequire}=require('node:module'); const r=createRequire('/opt/dsh/docker/runtime/package.json'); const name='node-addon-require-builtin-linux-'+(process.arch==='arm64'?'arm64':'x64')+'-gnu'; require(r.resolve(name));"
 COPY versions.json /opt/dsh/versions.json
-COPY scripts/entrypoint.sh scripts/materialize-state.mjs scripts/normalize-locks.mjs \
-     scripts/materialize-profiles.mjs scripts/floating-bundles.mjs scripts/readiness.mjs \
-     scripts/finalize-profile.mjs /opt/dsh/scripts/
-RUN chmod 0755 /opt/dsh/scripts/entrypoint.sh
-COPY docker/profiles/web/pnpm-workspace.yaml /opt/dsh/profiles/web/pnpm-workspace.yaml
-COPY docker/profiles/web/cordis.patch.yml /opt/dsh/profiles/web/cordis.patch.yml
-COPY docker/profiles/web/compatibility.json /opt/dsh/profiles/web/compatibility.json
-COPY docker/profiles/distribution.patch.yml /opt/dsh/profiles/distribution.patch.yml
+# The audit tree mirrors the checkout; the installed scripts keep their flat paths.
+COPY --from=distribution-source /scripts/build/ /scripts/runtime/ /opt/dsh/scripts/
+COPY docker/web/profile/pnpm-workspace.yaml docker/web/profile/bundles.json \
+     docker/web/profile/cordis.patch.yml docker/web/profile/compatibility.json /opt/dsh/profiles/web/
+COPY docker/distribution.patch.yml /opt/dsh/profiles/distribution.patch.yml
 
 FROM runtime-build AS web-build
 ARG TARGETARCH
 COPY patches/market /opt/dsh/patches/market
-COPY docker/skills/ /opt/dsh/seed/skills/
+COPY docker/web/skills/ /opt/dsh/seed/skills/
 RUN set -eux; \
     mkdir -p /opt/dsh/seed/skills/caveman /usr/local/share/rtk; \
     caveman_tag="$(curl -fsSIL -o /dev/null -w '%{url_effective}' https://github.com/JuliusBrussee/caveman/releases/latest | sed -n 's#.*/tag/##p')"; \
@@ -114,14 +109,14 @@ RUN set -eux; \
       'Floating: no release version is tracked in this repository.' \
       > /usr/local/share/rtk/SOURCE; \
     rtk --version
-# Resolve the open Web profile and its owner-installed plugins. There is no
-# committed Web profile lock: data is durable, plugin code may update.
+# Pin the initial plugin releases, resolve transitives here, and leave the
+# installed profile under the owner's control after the first seed.
 RUN DSH_BUILD_PROFILE=web node /opt/dsh/scripts/materialize-profiles.mjs \
     && pnpm --dir /opt/dsh/seed/profiles/web install --no-frozen-lockfile --prod \
     && node /opt/dsh/scripts/finalize-profile.mjs /opt/dsh/seed/profiles/web \
     && node /opt/dsh/patches/market/patch-market.mjs /opt/dsh/runtime/node_modules/dshmarket
 
-# Web-only final base. Tavern has its own Dockerfile and never derives from it.
+# Only the reviewed source payload and this recipe's artifacts reach the image.
 FROM tools AS web-application
 ENV DSH_HOME=/data/dsh \
     HOME=/data/home \
@@ -152,7 +147,7 @@ RUN npm install --global --ignore-scripts @mnemon-dev/mnemon@1.0.0 \
 USER 1000:1000
 ENV DSH_PROFILE=web
 COPY --from=web-build /opt/dsh /opt/dsh
-COPY docker/skills/ /opt/dsh/distribution-source/docker/skills/
+COPY docker/web/skills/ /opt/dsh/distribution-source/docker/web/skills/
 COPY --from=web-build /usr/local/bin/rtk /usr/local/bin/rtk
 COPY --from=web-build /usr/local/share/rtk /usr/local/share/rtk
 LABEL org.opencontainers.image.title="DeepSeek Harness Web rc with dshmarket, dsh-context, memory and plugins" \

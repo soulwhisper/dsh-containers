@@ -1,6 +1,5 @@
 # syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
-# Independent Tavern release recipe. It intentionally shares no stage with
-# web.Dockerfile: Tavern stays on its pinned DSH/Tavern/theme/plugin graph.
+# Build from the repository root. Fetch a reviewed main commit, never a moving ref.
 ARG NODE_IMAGE=node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6
 FROM ${NODE_IMAGE} AS tools
 ENV PNPM_HOME=/usr/local/share/pnpm \
@@ -16,28 +15,27 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
        /cache /logs /backups /workspace \
     && chown -R 1000:1000 /data /cache /logs /backups /workspace
 
-# Tavern-only audit/source payload. Web skills, RTK and floating Web assets are
-# absent by construction.
+# Keep the build context reproducible from the authenticated source archive.
 FROM scratch AS distribution-source
-COPY docker/tavern.Dockerfile /docker/tavern.Dockerfile
-COPY docker/runtime/tavern /docker/runtime/tavern
-COPY docker/profiles/tavern /docker/profiles/tavern
-COPY docker/profiles/distribution.patch.yml /docker/profiles/distribution.patch.yml
+COPY docker/tavern/Dockerfile /docker/tavern/Dockerfile
+COPY docker/tavern/runtime /docker/tavern/runtime
+COPY docker/tavern/profile /docker/tavern/profile
+COPY docker/distribution.patch.yml /docker/distribution.patch.yml
 COPY patches/dsh /patches/dsh
 COPY patches/tavern /patches/tavern
 COPY plugins/forward-auth /plugins/forward-auth
-COPY --chmod=0755 scripts/entrypoint.sh /scripts/entrypoint.sh
-COPY scripts/materialize-state.mjs scripts/normalize-locks.mjs \
-     scripts/materialize-profiles.mjs scripts/floating-bundles.mjs \
-     scripts/readiness.mjs scripts/finalize-profile.mjs scripts/link-tavern-core.mjs \
-     scripts/seed-tavern-plugins.mjs /scripts/
+COPY --chmod=0755 scripts/runtime/entrypoint.sh /scripts/runtime/entrypoint.sh
+COPY scripts/runtime/materialize-state.mjs scripts/runtime/normalize-locks.mjs \
+     scripts/runtime/readiness.mjs scripts/runtime/seed-tavern-plugins.mjs /scripts/runtime/
+COPY scripts/build/materialize-profiles.mjs scripts/build/finalize-profile.mjs \
+     scripts/build/link-tavern-core.mjs /scripts/build/
 COPY versions.json package.json pnpm-lock.yaml LICENSE NOTICE README.md README.zh-CN.md /
 COPY docs/source-build.md docs/regulations.md /docs/
 
 FROM tools AS runtime-build
 ARG TARGETARCH
 WORKDIR /opt/dsh/docker/runtime
-COPY docker/runtime/tavern/package.json docker/runtime/tavern/pnpm-workspace.yaml docker/runtime/tavern/pnpm-lock.yaml ./
+COPY docker/tavern/runtime/package.json docker/tavern/runtime/pnpm-workspace.yaml docker/tavern/runtime/pnpm-lock.yaml ./
 COPY plugins/forward-auth /opt/dsh/plugins/forward-auth
 COPY patches/dsh /opt/dsh/patches/dsh
 RUN pnpm install --frozen-lockfile --prod \
@@ -49,13 +47,10 @@ RUN pnpm install --frozen-lockfile --prod \
     && ln -s /opt/dsh/docker/runtime /opt/dsh/runtime
 RUN node -e "const {createRequire}=require('node:module'); const r=createRequire('/opt/dsh/docker/runtime/package.json'); const name='node-addon-require-builtin-linux-'+(process.arch==='arm64'?'arm64':'x64')+'-gnu'; require(r.resolve(name));"
 COPY versions.json /opt/dsh/versions.json
-COPY scripts/entrypoint.sh scripts/materialize-state.mjs scripts/normalize-locks.mjs \
-     scripts/materialize-profiles.mjs scripts/floating-bundles.mjs scripts/readiness.mjs \
-     scripts/finalize-profile.mjs scripts/link-tavern-core.mjs scripts/seed-tavern-plugins.mjs \
-     /opt/dsh/scripts/
-RUN chmod 0755 /opt/dsh/scripts/entrypoint.sh
-COPY docker/profiles/tavern/pnpm-workspace.yaml /opt/dsh/profiles/tavern/pnpm-workspace.yaml
-COPY docker/profiles/distribution.patch.yml /opt/dsh/profiles/distribution.patch.yml
+# Install the exact scripts included in the archive at their stable image paths.
+COPY --from=distribution-source /scripts/build/ /scripts/runtime/ /opt/dsh/scripts/
+COPY docker/tavern/profile/pnpm-workspace.yaml /opt/dsh/profiles/tavern/
+COPY docker/distribution.patch.yml /opt/dsh/profiles/distribution.patch.yml
 
 FROM runtime-build AS tavern-source
 COPY patches/tavern /opt/dsh/patches/tavern
@@ -68,20 +63,19 @@ RUN git init . \
     && rm -rf .git \
     && node /opt/dsh/patches/tavern/patch-tavern.mjs
 
-# Maintainer-only lock generation for the Tavern profile. The Web profile has
-# no committed lock by design and is not generated here.
+# Export relative to docker/ so a reviewed lock lands beside its workspace.
 FROM tavern-source AS profile-lock-builder
 RUN DSH_BUILD_PROFILE=tavern node /opt/dsh/scripts/materialize-profiles.mjs \
     && pnpm --dir /opt/dsh/seed/profiles/tavern install --lockfile-only --ignore-scripts \
     && node /opt/dsh/scripts/normalize-locks.mjs \
          /opt/dsh/seed/profiles/tavern/pnpm-lock.yaml
 FROM scratch AS profile-locks
-COPY --from=profile-lock-builder /opt/dsh/seed/profiles/tavern/pnpm-lock.yaml /profiles/tavern/pnpm-lock.yaml
+COPY --from=profile-lock-builder /opt/dsh/seed/profiles/tavern/pnpm-lock.yaml /tavern/profile/pnpm-lock.yaml
 
 FROM tavern-source AS tavern-build
 RUN pnpm install --frozen-lockfile --prod=false \
     && node /opt/dsh/scripts/link-tavern-core.mjs
-COPY docker/profiles/tavern/pnpm-lock.yaml /opt/dsh/profiles/tavern/pnpm-lock.yaml
+COPY docker/tavern/profile/pnpm-lock.yaml /opt/dsh/profiles/tavern/pnpm-lock.yaml
 RUN DSH_BUILD_PROFILE=tavern node /opt/dsh/scripts/materialize-profiles.mjs \
     && cp /opt/dsh/profiles/tavern/pnpm-lock.yaml /opt/dsh/seed/profiles/tavern/pnpm-lock.yaml \
     && pnpm --dir /opt/dsh/seed/profiles/tavern install --frozen-lockfile --prod \

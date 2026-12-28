@@ -3,6 +3,10 @@ node_modules
 **/node_modules
 test
 deploy
+scripts/ci
+scripts/release
+scripts/verify.mjs
+scripts/smoke.mjs
 .github
 .renovate
 .agents

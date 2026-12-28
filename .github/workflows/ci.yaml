@@ -49,11 +49,9 @@ jobs:
           fi
           git fetch --no-tags origin "${BASE_SHA}"
           files="$(git diff --no-renames --name-only "${BASE_SHA}...HEAD")"
-          # Only source/build inputs require the image matrix. Docs, tests,
-          # deploy examples, scaffold scripts and non-critical dotfiles are
-          # deliberately excluded; .dockerignore is the one dotfile exception
-          # because it changes the build context itself.
-          if grep -Eq '^(docker/|patches/|plugins/|versions\.json$|package\.json$|pnpm-lock\.yaml$|LICENSE$|NOTICE$|README\.md$|README\.zh-CN\.md$|docs/(source-build|regulations)\.md$|\.dockerignore$|\.github/workflows/ci\.yaml$|scripts/(entrypoint\.sh|materialize-state\.mjs|materialize-profiles\.mjs|floating-bundles\.mjs|normalize-locks\.mjs|finalize-profile\.mjs|readiness\.mjs|link-tavern-core\.mjs|seed-tavern-plugins\.mjs)$|scripts/(smoke|verify-runtime|verify-addon|verify-edge)\.mjs$)' <<< "$files"; then
+          # Both READMEs and the two source/licensing pages ship in the audit
+          # payload. Changes to the smoke harness also need real candidate images.
+          if grep -Eq '^(docker/|patches/|plugins/|versions\.json$|package\.json$|pnpm-lock\.yaml$|LICENSE$|NOTICE$|README(\.zh-CN)?\.md$|docs/(source-build|regulations)\.md$|\.dockerignore$|\.github/workflows/ci\.yaml$|scripts/(build/|runtime/|ci/|smoke\.mjs$))' <<< "$files"; then
             echo 'images=true' >> "$GITHUB_OUTPUT"
           else
             echo 'images=false' >> "$GITHUB_OUTPUT"
@@ -129,7 +127,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
-          file: docker/${{ matrix.target }}.Dockerfile
+          file: docker/${{ matrix.target }}/Dockerfile
           target: ${{ matrix.target }}
           build-args: IMAGE_REVISION=${{ github.sha }}
           platforms: linux/${{ matrix.arch }}
@@ -150,7 +148,7 @@ jobs:
             --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=256m \
             --tmpfs /data:rw,nosuid,nodev,mode=1777,size=2g \
             --entrypoint node dsh-${{ matrix.target }}:smoke \
-            --input-type=module - < scripts/verify-addon.mjs
+            --input-type=module - < scripts/ci/verify-addon.mjs
 
       - name: Run final-image smoke (${{ matrix.arch }})
         shell: bash

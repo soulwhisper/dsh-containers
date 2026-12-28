@@ -1,152 +1,124 @@
 # Deployment
 
-The examples are application-side only. They do not install Authentik, Authelia,
-Caddy, TLS termination, DNS or a model provider. The verified HTTPS edge must
-authenticate every HTTP request and WebSocket upgrade, remove client-supplied
-identity headers, inject exactly one stable subject header, preserve public
-Host/Origin and forward upgrades. For password access without an IdP, configure
-[Caddy `basic_auth`](forward-auth.md#caddy-basic_auth-as-an-edge) to strip
-`Authorization` and set `X-Dsh-User` to `{http.auth.user.id}`. Both images
-still require the forward-auth plugin from the first request.
-
-Pin an inspected `@sha256:…` digest. The tags in the examples match
-`versions.json` but are not a substitute for digest pinning. The DSH release
-candidate and Tavern preview carry no production assurance.
+Choose one image and one [HTTPS authentication method](forward-auth.md).
+The examples configure only the application. Supply the edge, TLS, private
+network, DNS and model credentials separately. Neither image needs a public
+host port, an identity-provider client secret or a local DSH password.
 
 ## Before you deploy
 
-| Requirement | Why it matters |
-| --- | --- |
-| Verified edge with a stable subject | DSH trusts only the configured peer CIDR and header |
-| Concrete listener IP | `DSH_HOST` must be one container/Pod IP, never a VIP or wildcard |
-| Public HTTPS URL | Used for `DSH_PUBLIC_URL` and the native Host/Origin and Tavern Origin checks |
-| Separate Web/Tavern homes | They must never share a live `/data` or `/workspace` |
-| Encrypted backup target | State includes credentials, attachments and conversations |
-| Pinned image digest | Tags are mutable; production identity must be a digest |
+1. Find the selected version in the [published releases](https://github.com/soulwhisper/dsh-containers/releases).
+   The example tags describe the checkout, not registry availability. If no
+   release exists, stop here. Both products use preview software.
+2. Set `IMAGE` to the release's versioned GHCR image and inspect the index:
+
+   ```bash
+   docker buildx imagetools inspect "${IMAGE:?Set IMAGE to the published image and tag}"
+   ```
+
+   Check the top-level digest against the release notes and confirm both
+   `linux/amd64` and `linux/arm64` are present. Use the **index** reference
+   `ghcr.io/soulwhisper/dsh-<target>@sha256:<digest>` below, not a mutable tag
+   or a single-platform manifest.
+3. Restrict backend port `3080` to the proxy. It must authenticate HTTP and
+   WebSocket upgrades, overwrite the identity header and preserve Host and
+   Origin. Configure either [Caddy password access](forward-auth.md#caddy-basic_auth-as-an-edge)
+   or [SSO](forward-auth.md#edge-examples). Verify the TCP peer the application
+   sees; a forwarded client IP is not proof of proxy identity.
+4. Give each instance separate storage writable by `1000:1000`. Plan encrypted,
+   consistent [backups of `/data` and `/workspace`](data-layout.md), including
+   Mnemon memory under `/data/memory`. Keep the prior digest and snapshots for
+   [rollback](operations.md#rollback). Never attach two writers to one home.
 
 ## Docker Compose
+
+From the repository root, create the private network if it does not already
+exist. Attach your verified proxy at `172.30.80.2` or adjust the addresses and
+trusted CIDRs to your network.
 
 ```bash
 docker network create --subnet 172.30.80.0/24 dsh-private
 cp deploy/docker/.env.example deploy/docker/.env
-# Edit .env, then start Web:
+```
+
+Edit the private `.env` **before starting**. Set the selected image to its
+verified digest reference and use the matching row for the proxy upstream.
+
+| Service | Image variable | Public URL and identity inputs | Private upstream |
+| --- | --- | --- | --- |
+| Web | `DSH_WEB_IMAGE` | `DSH_PUBLIC_URL`, `DSH_TRUSTED_HOST`, `DSH_FORWARD_AUTH_*` | `172.30.80.3:3080` |
+| Tavern | `DSH_TAVERN_IMAGE` | `DSH_TAVERN_PUBLIC_URL`, `DSH_TAVERN_TRUSTED_HOST`, `DSH_TAVERN_FORWARD_AUTH_*` | `172.30.80.4:3080` |
+
+For Caddy, set the selected `*_FORWARD_AUTH_HEADER` to `X-Dsh-User` and
+`*_FORWARD_AUTH_ALLOWED_SUBJECTS` to the authenticated username. Configure the
+password verifier only at Caddy. For an IdP, use its verified header and stable
+identifier. Compose maps both sets of variables to the same in-container
+[configuration](forward-auth.md#configuration), including `DSH_TRUSTED_HOSTS`.
+
+Start only the selected service:
+
+```bash
+# Web
 docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yaml up -d web
-# Or Tavern, with its own volumes and listener IP:
+# Or Tavern
 docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yaml --profile tavern up -d tavern
 ```
 
-No host port is published. Point the edge at `172.30.80.3:3080` (Web) or
-`172.30.80.4:3080` (Tavern) from the same private network. The examples mount:
-
-| Volume | Container path |
-| --- | --- |
-| `dsh-<target>-data` | `/data` |
-| `dsh-<target>-workspace` | `/workspace` |
-| `dsh-<target>-cache` | `/cache` |
-| `dsh-<target>-logs` | `/logs` |
-| `dsh-<target>-backups` | `/backups` |
-
-Web and Tavern must never share a live `/data` or `/workspace` volume. Cache,
-logs and rollback roots are separate because they are not authoritative state.
+The services have distinct named volumes for `/data`, `/workspace`, `/cache`,
+`/logs` and `/backups`, plus scratch space at `/tmp`. No host port is published.
 
 ## Kubernetes
 
-`deploy/kubernetes/dsh-web.yaml` is a single-replica StatefulSet with separate
-`/data` and `/workspace` PVCs. It binds DSH to the Pod IP via the downward API;
-do not replace that with the Service VIP or a wildcard address. `/cache`,
-`/logs` and `/backups` are non-authoritative emptyDir volumes with size limits
-(cache 4Gi, logs 1Gi, rollback 10Gi). Replace them with PVCs if you need logs or
-rollback copies to survive a Pod restart, and size the rollback root for one copy
-of `/data/dsh` without cache/logs.
+`deploy/kubernetes/dsh-web.yaml` is a Web-only, single-replica StatefulSet
+with separate `/data` and `/workspace` PVCs. Replace the example image tag with
+the verified digest. Set the public URL, trusted hosts and identity header.
+Provision the `dsh` namespace and `dsh-web-forward-auth` Secret through your
+secret manager with keys `allowed-subjects` and `trusted-proxy-cidrs`.
 
-Create the namespace and referenced Secret first:
+Enforce a network policy allowing only the verified proxy to reach port `3080`.
+The example cannot infer your edge namespace. Keep `DSH_HOST` bound to the Pod
+IP through the downward API, not a Service VIP or wildcard. A shared RWX volume
+or a disruption budget cannot provide leader election or live-session handoff.
 
-```bash
-kubectl create namespace dsh
-kubectl -n dsh create secret generic dsh-web-forward-auth \
-  --from-literal=allowed-subjects='<stable-owner-subject>' \
-  --from-literal=trusted-proxy-cidrs='<edge-pod-cidr>'
-```
+The example uses size-limited `emptyDir` volumes for cache, logs and migration
+copies. They survive a container restart in the same Pod, not Pod replacement.
+Use durable volumes for logs you need to retain. Size `/backups` for one copy
+of `/data/dsh` excluding cache and logs. It is not an independent backup.
 
-The example does not mount skills below `/data/home`. The preset providers
-discover `<workspace>/.dsh/skills` and `<workspace>/.agents/skills`
-automatically; `$DSH_HOME/skills` keeps the bundled recommendations. Register
-`/workspace` as the DSH workspace rather than `/data/home`. If a deployment
-needs an extra root, mount it outside HOME (for example a read-only ConfigMap at
-`/skills`) and set `DSH_SKILL_DIRS`; leave the variable unset to use only the
-native roots. See [State and backup](data-layout.md#workspace-and-home).
+The image prepares `/data/dsh` itself. Do not add a seed init container or
+mount skill directories below HOME. Register `/workspace` as the workspace.
+For additional read-only skills, mount a directory outside HOME and set
+`DSH_SKILL_DIRS`. See [workspace and HOME](data-layout.md#workspace-and-home).
 
 ## Profile config mounts
 
-A deployment may inject a reviewed profile patch at
-`/data/dsh/cordis.patch.yml` (read-only Secret/ConfigMap). This is the
-supported way to add MCP servers, model endpoints or UI defaults without
-rebuilding the image. The state materializer treats that path as an injected
-config mount and does not overwrite it; user settings saved later remain in the
-writable profile.
+To supply optional MCP servers, model endpoints or UI defaults, mount a reviewed
+patch read-only at `/data/dsh/cordis.patch.yml`. Use a Secret for credentials,
+not a ConfigMap. The materializer leaves an injected read-only patch unchanged,
+even during migration. Remove obsolete authentication rows from the external
+patch yourself. Owner settings remain in the writable profile.
 
-During an explicit `DSH_STATE_MIGRATION=apply`, a read-only injected overlay
-is left byte-for-byte untouched. The migration still completes; if it needed to
-remove a legacy auth row, update and remount the reviewed patch yourself.
-
-`deploy/docker/cordis.patch.mcp.example.yml` is a complete shape for
-`mcp-search`, `mcp-cluster` and `mcp-home` through the guarded agent gateway.
-The `home` endpoint already includes Hindsight home memory; use the same mount
-to add separate Hindsight MCP endpoints if your gateway exposes them. Do not
-put secrets in the image or ConfigMap; use Secret-backed values and replace all
-placeholders. The shipped Kubernetes example reads forward-auth values from a Secret but does
-not mount a profile patch by default. Add a Secret volume at this exact path
-if you use a reviewed patch. The example is Web-only and is not copied into
-Tavern.
-
-The Web profile itself is intentionally small; the market owns later plugin
-installs. `/data/memory` is durable memory under the `/data` volume, not a
-separate container or a plugin directory. Back it up with `/data/dsh`, `/data/home`, `/data/memory` and `/workspace` at the same point.
-
-The image owns state seeding and its default environment. A deployment supplies
-the listener identity, public URL, trusted hosts, forward-auth, persistence and
-security. Do not add a `state-seed` init container and do not repeat
-`DSH_HOME`, `HOME`, `DSH_PROFILE`, `DSH_BACKUP_ROOT` or `DSH_AGENTS_HOME` in
-the workload. The app entrypoint materializes `/data/dsh` before starting DSH.
-
-Restrict the Pod with the platform's network policy so only the verified edge can
-reach port `3080`; the manifest does not guess your edge namespace. The plugin
-logs `state=waiting-for-edge` at startup and `state=active` after the first
-verified request. A missing identity logs `reason=missing-identity`; it does not
-open a password or setup page. `state=broken` means local configuration or a
-native contract failed; inspect the fixed reason category, not a subject or token
-value.
-
-Do not scale the StatefulSet to two replicas. DSH has no leader election or
-live-session handoff, and one live writer per home is a hard constraint. Do not
-add a PDB or shared RWX volume expecting hot failover.
+`deploy/docker/cordis.patch.mcp.example.yml` illustrates three optional MCP
+endpoints. Neither deployment enables them by default. Select only the services
+you need, replace the example hosts and inject credentials privately. Use TLS
+or a protected internal transport.
 
 ## Readiness
 
-Readiness is local only:
+Run the in-container probe, for example:
 
 ```bash
 kubectl -n dsh exec dsh-web-0 -- node /opt/dsh/scripts/readiness.mjs
 ```
 
-It succeeds only while the mandatory gate is registered and the Host is bound.
-There is no unauthenticated public health endpoint. Readiness does not prove the
-edge, IdP, model provider or sandbox works.
+Then [verify edge challenges and authenticated WebSockets](forward-auth.md#readiness).
+For Tavern, also link `/distribution/source.tar.gz` from a user-visible page
+and confirm authenticated users can download [corresponding source](source-build.md).
 
-## TLS and cookies
+## Backend TLS
 
-Native TLS is optional but recommended for the edge-to-DSH leg when it crosses an
-untrusted network. Mount the certificate and key read-only, readable by subject
-1000, set both `DSH_TLS_CERT` and `DSH_TLS_KEY`, and configure the edge to verify
-the backend. `DSH_PUBLIC_URL` alone does not enable TLS. The edge owns browser
-authentication. DSH does not issue a browser login cookie; its
-`connection.authentication` provider returns an owner `Peer` only for a request
-verified by the gate. Neither launch tokens nor QR pairing are alternatives.
-
-## First publication
-
-Only `web-*` and `tavern-*` tags publish. A matching tag is validated against
-`versions.json`, must be on `main`, is built and smoked on native amd64 and arm64
-runners, and is combined into one multi-arch index. Do not deploy an unverified
-local tag as production; use the published digest and retain the previous digest
-and volume snapshots for rollback.
+If the proxy-to-DSH connection crosses an untrusted network, encrypt that hop.
+Mount the certificate and key read-only and readable by UID `1000`, set both
+`DSH_TLS_CERT` and `DSH_TLS_KEY`, and make the proxy verify the backend.
+`DSH_PUBLIC_URL` alone does not enable TLS. Browser authentication still ends
+at the HTTPS edge.

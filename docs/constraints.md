@@ -7,15 +7,13 @@ requires an explicit design review, tests and updated pins.
 
 - Both images use DSH `0.4.0-rc.1`. This release candidate and the Tavern
   `3.7-preview.98203e50` snapshot are not audited or assured for production.
-- `versions.json`, the pinned Tavern runtime/profile lock and the two independent
-  Dockerfiles are the compatibility boundary. The Web profile is build-resolved
-  and has no committed lock. Do not assume every upstream alpha/RC or plugin
-  combination works.
-- A version-only dependency bump is incomplete. A DSH or Tavern change also
-  updates source commits, exact patch hashes, the Tavern lock, release tags and
-  docs.
-- The Web image follows DSH. The Tavern preview pins an upstream commit, not
-  the `v3.7` tag. They release independently and must never share a live DSH home.
+- `versions.json` selects the shared DSH line. Each image has an independent
+  Dockerfile, runtime, profile and release. Web's initial plugins are pinned,
+  but its runtime and profile dependency trees are resolved during the build.
+- Tavern pins a reviewed, compatible `main` commit, not the `v3.7` tag. Its
+  runtime and profile locks are committed. Review the upstream CLI, Node and
+  sidebar policy, exact source hashes, affected locks and release metadata
+  together. A version-only bump is incomplete.
 
 See [Upstream patches](patches.md) for the update sequence.
 
@@ -46,11 +44,10 @@ backups are safe. Test those independently.
 
 - Startup installs nothing. Build tools and pnpm remain in the image only for
   explicitly approved plugin operations by the owner.
-- Runtime and seed paths under `/opt` are immutable. Only `/data/dsh`,
-  `/data/home`, `/workspace` and the declared cache/log/rollback roots are
-  writable.
-- `/data/dsh` and `/workspace` are durable state. `/cache`, `/logs`, `/backups`
-  and `/tmp` are not authoritative state. See [State and backup](data-layout.md).
+- Runtime and seed paths under `/opt` are immutable. Writable durable state is
+  `/data` (including `/data/dsh`, `/data/home` and `/data/memory`) plus
+  `/workspace`. The other writable roots, `/cache`, `/logs`, `/backups` and
+  `/tmp`, are not recovery data. See [State and backup](data-layout.md).
 - One DSH process writes a home. Never attach two live writers to one home, even
   on a shared RWX volume.
 - `/tmp` may be `noexec`. Native addons load from the immutable image with
@@ -62,8 +59,8 @@ backups are safe. Test those independently.
 
 - Bind `DSH_HOST` to one concrete container/Pod IP. Service VIPs, wildcard
   addresses and `0.0.0.0`/`::` are rejected.
-- Use one StatefulSet replica with RWO `/data` and `/workspace` claims.
-  Active-active replicas and hot failover are not supported by DSH.
+- On Kubernetes, use one StatefulSet replica with RWO `/data` and `/workspace`
+  claims. DSH does not support active-active replicas or hot failover.
 - Pin an inspected image digest. Do not use `latest`, branch publication or a
   mutable tag as the production identity.
 - No secret belongs in a build argument, image layer, committed `.env` or issue.

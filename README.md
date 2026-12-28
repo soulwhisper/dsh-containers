@@ -1,189 +1,38 @@
 # DeepSeek Harness Containers
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](README.zh-CN.md) · [Documentation](docs/index.md) · [Releases](https://github.com/soulwhisper/dsh-containers/releases)
 
-An independent, self-packaged [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) distribution for a **single shared owner behind a verified forward-auth edge**. It ships two OCI images, an independently maintained forward-auth gate, explicit state and backup boundaries, and no desktop stack.
+Run [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) in a browser behind your own HTTPS proxy. Choose **Web** for a configurable agent workspace or **Tavern** for the native Tavern experience. You can use a password at the proxy without running an identity provider.
 
 > [!WARNING]
-> Both images use the DSH `0.4.0-rc.1` release candidate. Tavern is a
-> commit-pinned preview, not the upstream `v3.7` release. Neither image is
-> audited or assured for production. A working login does not prove the edge,
-> plugins, model credentials, backups or agent sandbox are safe. Never expose
-> the native listener directly.
+> One instance has **one shared owner**. Everyone admitted can use the same sessions, files, tools and model credentials. Run separate instances for people who should not share that access. Never expose DSH port `3080` directly.
 
-## Images
+## Choose an image
 
-| Image | Release tag | Profile |
+| Image under `ghcr.io/soulwhisper/` | Version in this checkout | What the instance owns |
 | --- | --- | --- |
-| `ghcr.io/soulwhisper/dsh-web:0.4.0-rc.1-r1` | `web-0.4.0-rc.1-r1` | DSH Web RC + `dshmarket` + `dsh-context` + `dsh-mnemon` + automation/IM/sidebar/SSH/session-manager + required forward-auth |
-| `ghcr.io/soulwhisper/dsh-tavern:3.7-preview.98203e50` | `tavern-3.7-preview.98203e50` | Custom Tavern workspace + required forward-auth + native manager-protected bundles including `dsh-tavern-tts` |
+| [dsh-web](docker/web/) | `0.4.0-rc.1-r1` | Market, removable [Web plugins](docker/web/profile/bundles.json), persistent Mnemon memory and optional Caveman/RTK skills |
+| [dsh-tavern](docker/tavern/) | `3.7-preview.98203e50` | A pinned Tavern workspace with manager-protected bundles, including the asset library, stage and TTS |
 
-Web images use the distribution revision (`<dsh-version>-rN` when the image
-changes without a DSH bump); the Tavern preview identifies its upstream commit.
-They are released independently, use Node 24.24.0/glibc, run as UID/GID `1000:1000`, bind
-exactly one concrete IP on port `3080`, and use a read-only root filesystem.
-Both are built natively for `linux/amd64` and `linux/arm64` (no QEMU). The
-images contain no Chromium, GUI, X11, VNC, local password database, OIDC client
-or replacement mux server.
+Both use DSH `0.4.0-rc.1`. Tavern tracks the newest **reviewed, compatible** commit on [upstream main](https://github.com/flizzywine/dsh-tavern/commit/98203e5019c03c1979842134d690c01fd9fdee23), not the `v3.7` release. The build fetches the full SHA, never a moving branch. These are preview inputs, not a security audit or proof of publication.
 
-The Web image seeds the Caveman and RTK skills, installs the RTK OSS binary,
-and bundles `dsh-context`, `dsh-mnemon`, automation, IM, sidebar, SSH and
-session-manager plugins in the writable Web profile. `/data/memory` is durable memory; the
-plugin code and `/data/dsh` profile remain replaceable. Tavern is a separate,
-non-inheriting recipe and receives none of these Web assets. The forward-auth
-bundle and Tavern's pinned managed bundles are manager-protected. Web has no
-committed runtime/profile lock, so deploy its published digest; Tavern remains
-pinned. See [build](docs/build.md).
+The images release separately for native `linux/amd64` and `linux/arm64`. Check the release notes and deploy the verified `ghcr.io/soulwhisper/dsh-<target>@sha256:<index-digest>`. There is no `latest` image.
 
-## Documentation
+## Run behind HTTPS
 
-| Document | Contents |
-| --- | --- |
-| [Documentation home](docs/index.md) | Reading paths, images and safety summary |
-| [Architecture](docs/architecture.md) | Images, trust boundary, repository layout |
-| [Constraints](docs/constraints.md) | Security and compatibility rules |
-| [Build](docs/build.md) | Docker targets, source payload, locks |
-| [Deploy](docs/deploy.md) | Compose and Kubernetes examples |
-| [Operations](docs/operations.md) | Boot, migration, backup, rollback |
-| [Data layout](docs/data-layout.md) | Durable state vs cache/logs/rollback/tmp |
-| [Patches](docs/patches.md) | Exact-hash upstream modifications |
-| [Source build](docs/source-build.md) | Tavern corresponding source |
-| [Licensing](docs/regulations.md) | Apache/MIT/AGPL obligations |
-| [Forward-auth](docs/forward-auth.md) | Trusted-edge authentication, Caddy password setup and status logs |
+1. **Choose an edge.** For a password, use [Caddy `basic_auth`](docs/forward-auth.md#caddy-basic_auth-as-an-edge). For SSO or MFA, use [Authentik or Authelia](docs/forward-auth.md#edge-examples). Authenticate every HTTP request and WebSocket upgrade, remove client credentials and overwrite the identity header.
+2. **Configure the application.** Follow the [Compose or Kubernetes guide](docs/deploy.md). Bind to one private container or Pod IP. Allow only the proxy to connect and set the trusted CIDR to its actual TCP peer address. Missing proof denies access; there is no DSH password, launch-token or QR fallback.
+3. **Give each instance its own storage.** Run as `1000:1000` with a read-only root. Keep one writer per home. Snapshot `/data` and `/workspace` together, including `/data/memory`, and encrypt the backup. `/cache`, `/logs`, `/backups` and `/tmp` are not recovery data.
+4. **Verify access.** Check [local readiness](docs/forward-auth.md#readiness), then open the clean HTTPS URL and verify that an authenticated WebSocket connects. Configure model credentials separately. Session-log upload and automatic credential onboarding are off by default.
 
-Documentation is English-only under `docs/`; the root Chinese README is a
-localized entry point, not a second docs tree.
+Before changing an existing installation, read [upgrade and rollback](docs/operations.md) and [state layout](docs/data-layout.md). A new image does not roll back a migrated home.
 
-## Build
+## Build and maintain
 
-Build context is the repository root. Web and Tavern use separate, non-inheriting recipes: `docker/web.Dockerfile` and `docker/tavern.Dockerfile`.
+Build from the repository root using [Web's Dockerfile](docker/web/Dockerfile) or [Tavern's Dockerfile](docker/tavern/Dockerfile). Each recipe owns its runtime and profile. Only Tavern commits both locks; for Web, the published digest identifies the resolved dependency tree.
 
-```bash
-# Use linux/arm64 instead on an arm64 host.
-docker buildx build -f docker/web.Dockerfile --platform linux/amd64 --target web \
-  --build-arg IMAGE_REVISION="$(git rev-parse HEAD)" --load -t dsh-web:local .
-docker buildx build -f docker/tavern.Dockerfile --platform linux/amd64 --target tavern \
-  --build-arg IMAGE_REVISION="$(git rev-parse HEAD)" --load -t dsh-tavern:local .
-```
+See [architecture and repository map](docs/architecture.md), [build and release](docs/build.md) and [upstream patches](docs/patches.md). The PR gate runs native image and browser tests for image inputs. It never publishes a branch build.
 
-The final image payload is explicitly whitelisted: test, smoke, deploy, CI and
-general documentation trees do not ship. Read [build](docs/build.md) before
-changing a lock, patch, source commit or release tag.
+## License and source
 
-## Run
-
-Deploy an inspected `@sha256:…` digest, not a mutable tag. The
-following is an application-side example with a pre-existing verified edge on a
-private network; it publishes no host port.
-
-```bash
-docker network create --subnet 172.30.80.0/24 dsh-private
-docker volume create dsh-web-data
-docker volume create dsh-web-workspace
-docker volume create dsh-web-cache
-docker volume create dsh-web-logs
-docker volume create dsh-web-backups
-
-export IMAGE=ghcr.io/soulwhisper/dsh-web:0.4.0-rc.1-r1
-export ALLOWED_SUBJECTS='your-stable-owner-id'
-
-docker run --detach --name dsh-web --restart unless-stopped \
-  --network dsh-private --ip 172.30.80.3 \
-  --user 1000:1000 --read-only --cap-drop ALL \
-  --security-opt no-new-privileges:true --pids-limit 512 \
-  --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=256m \
-  --mount type=volume,src=dsh-web-data,dst=/data \
-  --mount type=volume,src=dsh-web-workspace,dst=/workspace \
-  --mount type=volume,src=dsh-web-cache,dst=/cache \
-  --mount type=volume,src=dsh-web-logs,dst=/logs \
-  --mount type=volume,src=dsh-web-backups,dst=/backups \
-  --env DSH_HOST=172.30.80.3 \
-  --env DSH_PUBLIC_URL=https://dsh.example.net \
-  --env DSH_TRUSTED_HOSTS=dsh.example.net \
-  --env DSH_FORWARD_AUTH_HEADER=x-authentik-uid \
-  --env DSH_FORWARD_AUTH_ALLOWED_SUBJECTS="$ALLOWED_SUBJECTS" \
-  --env DSH_FORWARD_AUTH_TRUSTED_PROXY_CIDRS=172.30.80.2/32 \
-  "$IMAGE"
-```
-
-Open the clean HTTPS edge URL, never a startup-log URL. Use a separate
-container, `/data`, `/workspace`, cache/log/backup roots and listener IP for
-Tavern. Compose and Kubernetes examples are in
-[`deploy/`](deploy/), with operating details in [deploy](docs/deploy.md).
-
-## State and backup boundary
-
-| Path | Treatment |
-| --- | --- |
-| `/data/dsh` | Durable profiles, sessions, storages, attachments and credentials. Back up encrypted. |
-| `/data/home` | Durable HOME/XDG/tool state. Back up. |
-| `/data/memory` | Durable Mnemon memory. Required encrypted backup. |
-| `/workspace` | Durable user projects. Snapshot consistently with `/data/dsh`. |
-| `/cache` | Rebuildable cache; `$DSH_HOME/cache` is a symlink here. May be lost. |
-| `/logs` | DSH startup diagnostics; `$DSH_HOME/logs` is a symlink here. Sensitive, non-authoritative. |
-| `/backups` | Local migration rollback copy under `DSH_BACKUP_ROOT`; not an independent backup. |
-| `/tmp` | Per-container tmpfs scratch; may be `noexec`. |
-| `/opt/dsh`, `/opt/apps/dsh-tavern` | Immutable image content. |
-
-Do not place cache, logs, rollback copies or scratch inside `/data`; the
-entrypoint moves legacy `cache`/`logs` directories once and excludes them from
-rollback copies. See [data layout](docs/data-layout.md).
-
-## Forward-auth boundary
-
-The verified HTTPS edge authenticates every HTTP request and WebSocket upgrade,
-removes client-supplied identity headers, sets exactly one stable subject header,
-preserves public Host/Origin and is the only network peer allowed to reach DSH.
-Use an identity provider such as Authentik (`x-authentik-uid`) or Authelia
-(`Remote-User`) for SSO/MFA. For a password without an IdP, use
-[Caddy `basic_auth`](docs/forward-auth.md#caddy-basic_auth-as-an-edge) over HTTPS:
-strip `Authorization` and overwrite `X-Dsh-User` with `{http.auth.user.id}`.
-
-Both profiles require `@soulwhisper/dsh-forward-auth` from the first request.
-It checks the real peer CIDR and subject allowlist before dispatch, including
-assets, source downloads and the native manager. Its `connection.authentication`
-provider returns an owner `Peer` only for verified requests. There is no DSH
-browser login, native cookie exchange, local password database, OIDC client,
-bootstrap admin or user panel. All allowed subjects share one DSH owner and its
-files, tools, models and credentials; this is not multi-user isolation.
-
-Missing or failed authentication denies access. There is no launch-token or QR
-fallback. The gate rejects requests with a `token` query parameter, including
-WebSocket upgrades. Treat logs as sensitive. Status logs report `waiting-for-edge`,
-`active`, rate-limited denial reasons, or `broken` with a fixed category. See
-[forward-auth](docs/forward-auth.md).
-
-## Release and automation
-
-Only `web-<distribution>` and `tavern-<version>` tags publish. Each tag must match
-`versions.json`, point into `main`, is built and smoked on native amd64/arm64
-runners, and is combined into one multi-arch index. There is no `latest` image
-tag, no branch publication and no candidate `sha-` image; the Web plugin set and Caveman/RTK inputs are build-time inputs, not release
-tags. PRs always run the required static checks and tests; native
-image smoke runs when image/build inputs change. Pull requests receive no
-repository secrets. The same-repo PR
-labeler and scheduled label sync use job-scoped default tokens with only
-`pull-requests: write` or `issues: write`. Registry pushes use the job-scoped
-`GITHUB_TOKEN` with `packages: write`; release notes and cleanup use the GitHub
-App. Build/test jobs never receive App credentials.
-
-Renovate is advisory and never auto-merges. Coupled pins (source commits, exact patch hashes, theme hashes, Tavern locks and
-release tags) must be updated by a human.
-
-## HA limitation
-
-The deployment is a single StatefulSet replica with RWO `/data` and
-`/workspace`. DSH has process-local sessions, per-session `flock` but no
-home-wide leader election, and no live-session handoff. Do not scale to two
-replicas or attach a shared RWX home as a failover. A PDB protects voluntary
-disruption only. This is a DSH limitation, not a Kubernetes tuning problem.
-
-## License and corresponding source
-
-Original distribution code is Apache-2.0 under [LICENSE](LICENSE). Upstream
-MIT notices are preserved in [NOTICE](NOTICE). Tavern is
-**AGPL-3.0-only**; retain its modified source and build recipe in the Tavern
-image at `/opt/dsh/source/tavern.tar.gz`. Authenticated users can download the
-archive at `/distribution/source.tar.gz`. Keep that offer available and comply with
-the AGPL when modifying or redistributing Tavern. See
-[regulations](docs/regulations.md) and [source build](docs/source-build.md).
+Original distribution code is [Apache-2.0](LICENSE). Retain the upstream notices in [NOTICE](NOTICE). Tavern is **AGPL-3.0-only**. Keep its authenticated `/distribution/source.tar.gz` download visible to users. See [corresponding source](docs/source-build.md) and [licensing](docs/regulations.md).

@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { join, relative } from 'node:path';
 import { parse } from 'yaml';
-import { relativeLinkCount } from './normalize-locks.mjs';
+import { relativeLinkCount } from './runtime/normalize-locks.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const text = path => readFile(join(root, path), 'utf8');
@@ -28,8 +28,8 @@ assert.ok(versions.tavern.version.endsWith(`.${versions.tavern.commit.slice(0, 8
   'A Tavern main preview must identify its exact revision');
 assert.equal(versions.release.tavern.tag, `tavern-${versions.tavern.version}`, 'Tavern release tag matches the image version');
 assert.match(versions.node.image, new RegExp(`^node:${versions.node.version.replaceAll('.', '\\.')}-.+@sha256:[a-f0-9]{64}$`));
-const webDockerfile = await text('docker/web.Dockerfile');
-const tavernDockerfile = await text('docker/tavern.Dockerfile');
+const webDockerfile = await text('docker/web/Dockerfile');
+const tavernDockerfile = await text('docker/tavern/Dockerfile');
 assert.match(webDockerfile, new RegExp(`org\\.opencontainers\\.image\\.version="${versions.distribution}"`, 'u'));
 assert.match(tavernDockerfile, new RegExp(`org\\.opencontainers\\.image\\.version="${versions.tavern.version}"`, 'u'));
 assert.match(versions.dsh.commit, /^[a-f0-9]{40}$/u);
@@ -48,37 +48,40 @@ assert.match(versions.pnpm, /^\d+\.\d+\.\d+$/u);
 assert.equal(packageJson.packageManager, `pnpm@${versions.pnpm}`);
 const rootLock = parse(await text('pnpm-lock.yaml'));
 assert.ok(rootLock.importers?.['.'], 'Committed root dependency closure');
-const webRuntime = JSON.parse(await text('docker/runtime/web/package.json'));
-assert.equal(webRuntime.dependencies['@deepseek-ai/dsh'], versions.dsh.version);
-assert.equal(webRuntime.dependencies.dshmarket, versions.market);
-assert.equal(await present('docker/runtime/web/pnpm-lock.yaml'), false,
-  'The Web runtime is resolved at image-build time; the published digest is the boundary');
-assert.ok(await present('docker/runtime/tavern/pnpm-lock.yaml'), 'The Tavern runtime lock remains committed');
-const tavernRuntime = JSON.parse(await text('docker/runtime/tavern/package.json'));
-assert.equal(tavernRuntime.dependencies['@deepseek-ai/dsh'], versions.dsh.version);
-assert.equal(tavernRuntime.dependencies.dshmarket, versions.market);
-for (const manifest of [webRuntime, tavernRuntime]) {
+for (const target of ['web', 'tavern']) {
+  const manifest = JSON.parse(await text(`docker/${target}/runtime/package.json`));
+  assert.equal(manifest.dependencies['@deepseek-ai/dsh'], versions.dsh.version);
+  assert.equal(manifest.dependencies.dshmarket, versions.market);
+  assert.equal(manifest.dependencies['@soulwhisper/dsh-forward-auth'], 'file:../../plugins/forward-auth');
   assert.equal(manifest.engines.node, versions.node.version);
   assert.equal(manifest.packageManager, packageJson.packageManager);
+  if (target === 'tavern') assert.equal(manifest.dependencies.sharp, '0.34.5', 'Asset library native decoder');
 }
-assert.equal(tavernRuntime.dependencies.sharp, '0.34.5', 'Tavern runtime pins the native asset-library dependency');
-const tavernRuntimeWorkspace = parse(await text('docker/runtime/tavern/pnpm-workspace.yaml'));
+for (const area of ['runtime', 'profile']) {
+  assert.equal(await present(`docker/web/${area}/pnpm-lock.yaml`), false,
+    `Web ${area} is resolved at build time; deploy the published digest`);
+}
+const webBundles = JSON.parse(await text('docker/web/profile/bundles.json'));
+assert.ok(Object.hasOwn(webBundles, 'dsh-context'), 'Web ships dsh-context as a profile package');
+for (const [name, version] of Object.entries(webBundles)) {
+  assert.doesNotMatch(name, /^(?:@deepseek-ai\/|@soulwhisper\/|dshmarket$)/u, 'Web bundles must not replace runtime links');
+  assert.match(version, /^\d+\.\d+\.\d+$/u, `${name} requires an exact initial version`);
+}
+const tavernRuntimeWorkspace = parse(await text('docker/tavern/runtime/pnpm-workspace.yaml'));
 assert.equal(tavernRuntimeWorkspace.allowBuilds?.sharp, false,
   'sharp install script is explicitly denied; the prebuilt optional package is used');
-const runtimeLock = parse(await text('docker/runtime/tavern/pnpm-lock.yaml'));
+const runtimeLock = parse(await text('docker/tavern/runtime/pnpm-lock.yaml'));
 assert.ok(runtimeLock.importers?.['.'], 'Committed Tavern runtime dependency closure');
 assert.equal(Object.hasOwn(versions, 'ecosystem'), false,
   'Tavern profile follows the native bundle set; no distribution ecosystem list');
 assert.ok(tavernDockerfile.includes(`git fetch --depth=1 origin ${versions.tavern.commit} `),
   'Tavern source is pinned to the recorded commit');
-assert.match(tavernDockerfile, /scripts\/seed-tavern-plugins\.mjs/u,
+assert.match(tavernDockerfile, /scripts\/runtime\/seed-tavern-plugins\.mjs/u,
   'Tavern bundled plugin seed script is shipped in the image');
-assert.equal(await present('docker/profiles/web/pnpm-lock.yaml'), false,
-  'The Web profile is mutable and has no committed lock');
-const tavernLockText = await text('docker/profiles/tavern/pnpm-lock.yaml');
+const tavernLockText = await text('docker/tavern/profile/pnpm-lock.yaml');
 const tavernLock = parse(tavernLockText);
 assert.ok(tavernLock.importers?.['.'], 'Committed Tavern profile lock required; use explicit bootstrap workflow, review and commit its artifact');
-assert.equal(relativeLinkCount(tavernLockText), 0, 'Tavern lock link versions must be absolute; run scripts/normalize-locks.mjs');
+assert.equal(relativeLinkCount(tavernLockText), 0, 'Regenerate the Tavern lock with the profile-locks target to normalize links');
 assert.doesNotMatch(tavernLockText, /(?:node-addon-system|libreoffice-kit)-(?:linux|darwin|win32)-/u,
   'Tavern lock must not contain architecture-specific overrides');
 assert.doesNotMatch(tavernLockText, /dsh-tavern-wrongbook|dsh-tavern-knock-knock|narrative-anchor/u,
@@ -87,8 +90,6 @@ for (const name of ['dsh-asset-library', 'dsh-tavern-stage', 'dsh-tavern-tts']) 
   assert.match(tavernLockText, new RegExp(`\\n      ${name}:\\n`, 'u'),
     `Tavern lock includes native package ${name}`);
 }
-// Keep local patches, the forward-auth plugin, image build, scaffold and
-// examples in separate trees so an upstream break stays local to its surface.
 async function present(path) { try { await access(join(root, path)); return true; } catch { return false; } }
 const forwardAuthManifest = JSON.parse(await text('plugins/forward-auth/package.json'));
 for (const name of ['@deepseek-ai/dsh-host-webserver', '@deepseek-ai/dsh-client-connection']) {
@@ -103,15 +104,14 @@ const pluginLink = await lstat(join(root, 'docker/plugins'));
 assert.ok(pluginLink.isSymbolicLink(), 'docker/plugins must be a repository-only symlink');
 assert.equal(await readlink(join(root, 'docker/plugins')), '../plugins', 'docker/plugins points at the root plugins tree');
 
-for (const path of ['docker/web.Dockerfile', 'docker/tavern.Dockerfile',
-  'docker/runtime/web/package.json', 'docker/runtime/tavern/package.json',
-  'docker/plugins/forward-auth/package.json',
-  'docker/profiles/web/cordis.patch.yml', 'docker/profiles/web/compatibility.json',
-  'docker/skills/README', 'docker/skills/rtk/SKILL.md',
+for (const path of [
+  'docker/distribution.patch.yml', 'docker/plugins/forward-auth/package.json',
+  'docker/web/profile/cordis.patch.yml', 'docker/web/profile/compatibility.json',
+  'docker/web/skills/README', 'docker/web/skills/rtk/SKILL.md',
   'patches/dsh/patch-host.mjs', 'patches/market/patch-market.mjs', 'patches/tavern/patch-tavern.mjs',
-  'plugins/forward-auth/index.mjs', 'scripts/normalize-locks.mjs', 'scripts/floating-bundles.mjs',
-  'scripts/seed-tavern-plugins.mjs',
-  'scripts/field-test.mjs', 'test/packaging.test.mjs',
+  'plugins/forward-auth/index.mjs', 'scripts/runtime/seed-tavern-plugins.mjs',
+  'scripts/ci/field-test.mjs', 'scripts/ci/verify-addon.mjs', 'scripts/ci/verify-runtime.mjs', 'scripts/ci/verify-edge.mjs',
+  'scripts/release/release-meta.mjs', 'scripts/release/verify-release.mjs', 'test/packaging.test.mjs',
   'deploy/docker/compose.yaml', 'deploy/docker/cordis.patch.mcp.example.yml', 'deploy/kubernetes/dsh-web.yaml',
   'docs/index.md', 'docs/architecture.md', 'docs/constraints.md', 'docs/build.md', 'docs/deploy.md',
   'docs/operations.md', 'docs/data-layout.md', 'docs/browser.md', 'docs/patches.md', 'docs/source-build.md',
@@ -123,80 +123,69 @@ for (const path of ['docker/web.Dockerfile', 'docker/tavern.Dockerfile',
   '.github/workflows/schedule-cleanup.yaml', '.github/workflows/field-test.yaml', '.coderabbit.yaml', 'renovate.json']) {
   assert.ok(await present(path), `Repository layout requires ${path}`);
 }
-for (const legacy of ['Dockerfile', 'profiles', 'runtime', 'docker/Dockerfile', 'docker/runtime/package.json', 'docker/profiles/web/pnpm-lock.yaml', 'docker/README.md', 'deploy/README.md',
-  'patches/README.md', 'docker/profiles/tavern/SOURCE-BUILD.txt']) {
-  assert.equal(await present(legacy), false, `Repository layout: move ${legacy} out of the category tree`);
+for (const shared of ['Dockerfile', 'docker/Dockerfile', 'docker/runtime', 'docker/profiles']) {
+  assert.equal(await present(shared), false, 'Each image owns its Dockerfile, runtime and profile');
 }
-assert.equal(await present('.github/actions/validate/action.yaml'), false, 'The custom composite validator is gone');
 const dockerfile = `${webDockerfile}\n${tavernDockerfile}`;
 assert.doesNotMatch(dockerfile, /COPY \. /u, 'Final images must not copy the whole repository context');
 assert.match(dockerfile, /FROM scratch AS distribution-source/u, 'Explicit source payload stage');
 assert.match(dockerfile, /COPY --from=distribution-source/u, 'Final image uses the source payload stage');
 assert.match(dockerfile, /XDG_CACHE_HOME=\/cache/u, 'Cache is outside /data');
 assert.match(dockerfile, /DSH_BACKUP_ROOT=\/backups/u, 'Rollback root is outside /data');
-assert.match(dockerfile, /COPY docker\/skills\/ \/opt\/dsh\/seed\/skills\//u, 'Bundled skill recommendations are seeded from the image');
-assert.doesNotMatch(dockerfile, /DSH_BUNDLED_SKILL_DIR/u, 'Bundled skills are not an immutable runtime scan root');
-assert.doesNotMatch(dockerfile, /COPY docker\/skills\/ \/opt\/dsh\/skills\//u, 'Skills must not be mounted as immutable runtime content');
-assert.doesNotMatch(dockerfile, /scripts\/smoke\.mjs|test\/|deploy\/|\.github\//u,
-  'Test, smoke, deploy and CI inputs must not be copied into images');
+assert.match(webDockerfile, /COPY docker\/web\/skills\/ \/opt\/dsh\/seed\/skills\//u, 'Web skills are seeded from the image');
+assert.doesNotMatch(dockerfile, /DSH_BUNDLED_SKILL_DIR|COPY docker\/web\/skills\/ \/opt\/dsh\/skills\//u,
+  'Bundled skills are not an immutable runtime scan root');
+assert.doesNotMatch(dockerfile, /scripts\/(?:ci\/|release\/|smoke\.mjs|verify\.mjs)|test\/|deploy\/|\.github\//u,
+  'Test, smoke, deploy, CI and release tooling must not be copied into images');
 assert.doesNotMatch(dockerfile, /pnpm --dir \/opt\/dsh\/runtime add dsh-context/u,
   'dsh-context must not be installed into the immutable runtime');
 assert.doesNotMatch(dockerfile, /patch-host\.mjs --repair/u, 'Runtime plugin installs must not require patch repair');
 assert.doesNotMatch(dockerfile, /wrongbook|seed-tavern-tools/u,
   'Tavern build carries no distribution ecosystem tooling');
-assert.doesNotMatch(await text('scripts/entrypoint.sh'), /seed-tavern-tools/u,
+assert.doesNotMatch(await text('scripts/runtime/entrypoint.sh'), /seed-tavern-tools/u,
   'Tavern startup seeds no wrongbook tooling');
 assert.doesNotMatch(await text('.agents/skills/dsh-maintainer/SKILL.md'),
   /dsh-tavern-wrongbook|dsh-tavern-knock-knock|narrative-anchor/u,
   'Maintainer skill records the native Tavern profile without the removed ecosystem');
 assert.doesNotMatch(tavernLockText, /dsh-web-mobile|dsh-pocket/u,
   'Intentionally dropped mobile/pocket packages stay out of the Tavern lock');
-assert.doesNotMatch(await text('scripts/materialize-profiles.mjs'), /dsh-web-mobile|dsh-pocket/u,
-  'Intentionally dropped mobile/pocket packages stay out of the Tavern profile recipe');
-assert.match(await text('scripts/materialize-profiles.mjs'), /dependencies\['dsh-asset-library'\]/u,
-  'Tavern profile includes the native asset library');
-assert.match(await text('scripts/materialize-profiles.mjs'), /dependencies\['dsh-tavern-stage'\]/u,
-  'Tavern profile includes the native stage bundle');
-assert.match(await text('scripts/link-tavern-core.mjs'), /'sharp'/u,
+const profileBuilder = await text('scripts/build/materialize-profiles.mjs');
+assert.doesNotMatch(profileBuilder, /dsh-web-mobile|dsh-pocket/u, 'Tavern profile excludes mobile and pocket');
+assert.match(profileBuilder, /dependencies\['dsh-asset-library'\]/u, 'Tavern profile includes the native asset library');
+assert.match(profileBuilder, /dependencies\['dsh-tavern-stage'\]/u, 'Tavern profile includes the native stage bundle');
+assert.match(await text('scripts/build/link-tavern-core.mjs'), /'sharp'/u,
   'Tavern source receives the runtime-pinned sharp dependency');
-assert.match(await text('scripts/materialize-profiles.mjs'), /dependencies\['dsh-context'\] = '\d+\.\d+\.\d+'/u,
-  'Web bundles a known dsh-context release');
 assert.match(webDockerfile, /pnpm --dir \/opt\/dsh\/seed\/profiles\/web install --no-frozen-lockfile/u,
   'The Web profile is resolved at build time; its digest is the reproducibility boundary');
 assert.match(dockerfile, /JuliusBrussee\/caveman\/releases\/latest/u, 'Caveman skill resolves the latest release tag');
 assert.match(dockerfile, /skills\/caveman\/SKILL\.md/u, 'Caveman skill is fetched from the resolved release');
 assert.doesNotMatch(dockerfile, /caveman\/main\//u, 'Caveman skill must not follow the moving main branch');
 assert.match(dockerfile, /rtk-oss-/u, 'Only the Apache-2.0 RTK OSS asset may be bundled');
-assert.equal((dockerfile.match(/COPY docker\/skills\/ \/opt\/dsh\/seed\/skills\//gu) ?? []).length, 1,
-  'Only one final stage may receive the optional skill seed');
+assert.doesNotMatch(tavernDockerfile, /docker\/web\/|rtk-oss|caveman/iu, 'Tavern excludes Web inputs at every stage');
+assert.doesNotMatch(webDockerfile, /docker\/tavern\/|seed-tavern-plugins/u, 'Web excludes the Tavern workspace and seed');
 assert.doesNotMatch(dockerfile, /FROM application AS/u,
   'Web and Tavern must not share one final application base');
 assert.match(dockerfile, /FROM tools AS web-application/u, 'Web has its own final base');
 assert.match(dockerfile, /FROM tools AS tavern-application/u, 'Tavern has its own final base');
 const webStage = webDockerfile.slice(webDockerfile.indexOf('FROM web-application AS web'));
-const tavernStage = tavernDockerfile.slice(tavernDockerfile.indexOf('FROM tavern-application AS tavern'));
 assert.match(webStage, /usr\/local\/bin\/rtk/u, 'Web image receives the RTK binary');
-assert.match(webStage, /distribution-source\/docker\/skills/u, 'Web source payload retains its skill sources');
+assert.match(webStage, /distribution-source\/docker\/web\/skills/u, 'Web source payload retains its skill sources');
 assert.match(await text('.dockerignore'), /^\.agents$/mu, 'Maintainer-only .agents skill is excluded from build context');
-assert.doesNotMatch(tavernStage, /rtk|caveman|dsh-context|docker\/skills/iu, 'Tavern must not receive optional Web assets or their source payload');
 assert.doesNotMatch(JSON.stringify(versions), /dsh-context|caveman|rtk/iu,
-  'Floating assets are not version-pinned in versions.json');
-assert.doesNotMatch(webDockerfile, /floating-bundles\.mjs add web/u,
-  'Web plugins are bundled from the manifest, not a floating build-time add');
+  'Web profile pins and build-resolved tools do not belong in the shared release manifest');
 assert.match(webDockerfile, /dsh-mnemon|seed\/skills\/caveman/u,
   'Web image carries the bundled plugin and skill profile');
 assert.match(await text('patches/dsh/patch-host.mjs'), /bundleRows\(name\)/u,
   'Managed bundle patch rows are added to the protected module set');
 assert.match(await text('patches/dsh/patch-host.mjs'), /managed\?\.managedBundles/u,
   'Manager protects the pinned Tavern bundle set');
-assert.match(await text('scripts/materialize-state.mjs'), /managedDependencies/u,
-  'State materialization restores pinned Tavern dependencies');
-assert.match(await text('scripts/materialize-state.mjs'),
-  /allowBuilds: \{ \.\.\.seedWorkspace\.allowBuilds, \.\.\.previousWorkspace\?\.allowBuilds \}/u,
+const state = await text('scripts/runtime/materialize-state.mjs');
+assert.match(state, /managedDependencies/u, 'State materialization restores pinned Tavern dependencies');
+assert.match(state, /allowBuilds: \{ \.\.\.seedWorkspace\.allowBuilds, \.\.\.previousWorkspace\?\.allowBuilds \}/u,
   'User-approved plugin build scripts must override seed defaults');
-assert.doesNotMatch(await text('docker/profiles/web/pnpm-workspace.yaml'), /node-pty:\s*false/u,
+assert.doesNotMatch(await text('docker/web/profile/pnpm-workspace.yaml'), /node-pty:\s*false/u,
   'The Web seed must not deny a package the owner may later approve');
-assert.match(await text('scripts/materialize-state.mjs'), /managedLinks\(target/u,
+assert.match(state, /managedLinks\(target/u,
   'Tavern restart restores managed seed links');
 const ignore = await text('.gitignore');
 assert.match(ignore, /^handoff-\*\.md$/mu, 'Handoff files are ignored');
@@ -205,11 +194,6 @@ assert.match(await text('.github/workflows/label-sync.yaml'), /sparse-checkout-c
 const preCommit = parse(await text('.pre-commit-config.yaml'));
 const checkYaml = preCommit.repos.flatMap(repo => repo.hooks ?? []).find(hook => hook.id === 'check-yaml');
 assert.deepEqual(checkYaml?.args, ['--allow-multiple-documents'], 'Deploy YAML may contain multiple documents');
-for (const directory of ['plugins/forward-auth', 'scripts']) {
-  for (const name of await readdir(join(root, directory))) {
-    assert.doesNotMatch(name, /^patch-.*\.mjs$/u, `Patches belong under patches/, not ${directory}/${name}`);
-  }
-}
 // Automation contract: changes arrive by PR, feature branches never publish,
 // Renovate never merges on its own, and DSH/Tavern upstream bumps are tracked.
 const ciText = await text('.github/workflows/ci.yaml');
@@ -313,6 +297,7 @@ async function files(directory) {
 for (const path of await files(root)) {
   const name = relative(root, path);
   if (name.endsWith('.mjs')) {
+    assert.doesNotMatch(name, /^(?:plugins|scripts)\/.*\bpatch-[^/]+\.mjs$/u, `Upstream patches belong under patches/: ${name}`);
     const result = spawnSync(process.execPath, ['--check', path], { encoding: 'utf8' });
     assert.equal(result.status, 0, `JavaScript syntax: ${name}`);
   }

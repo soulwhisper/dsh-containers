@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Direct-environment runtime check. Requires a production install of
-// docker/runtime plus the exact-hash host and market patches; no Docker.
+// Exercise each patched production install directly on its native runner.
+// Only Web uses the Market bridge. Neither field test starts a container.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 
 const target = process.env.DSH_FIELD_TARGET ?? 'web';
 if (!['web', 'tavern'].includes(target)) throw new Error(`Unknown field-test target: ${target}`);
-const runtimeManifest = new URL(`../docker/runtime/${target}/package.json`, import.meta.url);
+const runtimeManifest = new URL(`../../docker/${target}/runtime/package.json`, import.meta.url);
 const require = createRequire(runtimeManifest);
 const expectedArch = process.env.EXPECTED_ARCH;
 if (expectedArch) assert.equal(process.arch, expectedArch, `Expected ${expectedArch}, got ${process.arch}`);
