@@ -443,14 +443,14 @@ test('migration retains Tavern user metadata but updates managed absolute data r
 });
 
 const routeFixture = `
+import { isSameOriginRequest, requestAuthorityOrigin } from './request-origin.js'
         const origin = req.headers.origin
-        const sameOrigin = origin === 'http://' + req.headers.host || origin === 'https://' + req.headers.host
-        if (origin && !sameOrigin && !(cookieFree && origin === 'null')) {
+        if (!isSameOriginRequest({ host: req.headers.host, origin }) && !(cookieFree && origin === 'null')) {
           return 'forbidden'
         }
         const figureVoiceRoute = false
         const assetGenerationRoute = false
-        if ((figureVoiceRoute || assetGenerationRoute) && (!sameOrigin || req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin')) {
+        if ((figureVoiceRoute || assetGenerationRoute) && !isSameOriginRequest({ host: req.headers.host, origin, fetchSite: req.headers['sec-fetch-site'] })) {
           return 'forbidden'
         }
         return 'allowed'
@@ -460,7 +460,7 @@ test('exact-hash Tavern route verification accepts the native same-origin gate',
   const hash = createHash('sha256').update(routeFixture).digest('hex');
   assert.throws(() => verifyRoutes(routeFixture, 'not-the-hash'), /source mismatch/);
   assert.equal(verifyRoutes(routeFixture, hash), routeFixture);
-  const broken = routeFixture.replace("        if (origin && !sameOrigin && !(cookieFree && origin === 'null')) {\n", '');
+  const broken = routeFixture.replace("        if (!isSameOriginRequest({ host: req.headers.host, origin }) && !(cookieFree && origin === 'null')) {\n", '');
   const brokenHash = createHash('sha256').update(broken).digest('hex');
   assert.throws(() => verifyRoutes(broken, brokenHash), /route gate changed/);
 });

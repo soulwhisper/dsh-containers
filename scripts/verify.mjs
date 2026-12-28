@@ -21,7 +21,12 @@ for (const [target, version] of Object.entries({ web: versions.distribution, tav
   assert.equal(release?.tag, `${target}-${version}`, `${target} release tag must track its release version`);
   assert.equal(release?.image, `dsh-${target}`, `${target} image name`);
 }
-assert.equal(versions.tavern.upstreamTag, `v${versions.tavern.version}`, 'Tavern upstream tag keeps its v prefix; release/image tags do not');
+const tavernBase = versions.tavern.upstreamTag.slice(1);
+assert.match(versions.tavern.upstreamTag, /^v\d+\.\d+(?:\.\d+)?$/u);
+if (versions.tavern.version !== tavernBase) {
+  assert.equal(versions.tavern.version, `${tavernBase}-preview.${versions.tavern.commit.slice(0, 8)}`,
+    'Unreleased Tavern sources must identify their exact preview revision');
+}
 assert.equal(versions.release.tavern.tag, `tavern-${versions.tavern.version}`, 'Tavern release tag matches the image version');
 assert.match(versions.node.image, new RegExp(`^node:${versions.node.version.replaceAll('.', '\\.')}-.+@sha256:[a-f0-9]{64}$`));
 const webDockerfile = await text('docker/web.Dockerfile');
@@ -29,10 +34,13 @@ const tavernDockerfile = await text('docker/tavern.Dockerfile');
 assert.match(webDockerfile, new RegExp(`org\\.opencontainers\\.image\\.version="${versions.distribution}"`, 'u'));
 assert.match(tavernDockerfile, new RegExp(`org\\.opencontainers\\.image\\.version="${versions.tavern.version}"`, 'u'));
 assert.match(versions.dsh.commit, /^[a-f0-9]{40}$/u);
-assert.equal(versions.webDsh?.version, '0.2.2-rc.1');
-assert.equal(versions.tavern.theme?.version, versions.dsh.version);
+for (const recipe of [webDockerfile, tavernDockerfile]) {
+  assert.ok(recipe.includes(`ARG NODE_IMAGE=${versions.node.image}\n`));
+  assert.ok(recipe.includes(`pnpm@${versions.pnpm} `));
+}
 assert.match(versions.tavern.commit, /^[a-f0-9]{40}$/u);
 assert.match(versions.tavern.routesSha256, /^[a-f0-9]{64}$/u);
+assert.match(versions.tavern.originSha256, /^[a-f0-9]{64}$/u);
 assert.equal(versions.tavern.theme?.package, '@deepseek-ai/dsh-client-ui-theme');
 assert.equal(versions.tavern.theme?.version, versions.dsh.version);
 assert.match(versions.tavern.theme?.indexSha256, /^[a-f0-9]{64}$/u);
@@ -42,13 +50,18 @@ assert.equal(packageJson.packageManager, `pnpm@${versions.pnpm}`);
 const rootLock = parse(await text('pnpm-lock.yaml'));
 assert.ok(rootLock.importers?.['.'], 'Committed root dependency closure');
 const webRuntime = JSON.parse(await text('docker/runtime/web/package.json'));
-assert.equal(webRuntime.dependencies['@deepseek-ai/dsh'], versions.webDsh.version);
+assert.equal(webRuntime.dependencies['@deepseek-ai/dsh'], versions.dsh.version);
 assert.equal(webRuntime.dependencies.dshmarket, versions.market);
 assert.equal(await present('docker/runtime/web/pnpm-lock.yaml'), false,
   'The Web runtime is resolved at image-build time; the published digest is the boundary');
 assert.ok(await present('docker/runtime/tavern/pnpm-lock.yaml'), 'The Tavern runtime lock remains committed');
 const tavernRuntime = JSON.parse(await text('docker/runtime/tavern/package.json'));
 assert.equal(tavernRuntime.dependencies['@deepseek-ai/dsh'], versions.dsh.version);
+assert.equal(tavernRuntime.dependencies.dshmarket, versions.market);
+for (const manifest of [webRuntime, tavernRuntime]) {
+  assert.equal(manifest.engines.node, versions.node.version);
+  assert.equal(manifest.packageManager, packageJson.packageManager);
+}
 assert.equal(tavernRuntime.dependencies.sharp, '0.34.5', 'Tavern runtime pins the native asset-library dependency');
 const tavernRuntimeWorkspace = parse(await text('docker/runtime/tavern/pnpm-workspace.yaml'));
 assert.equal(tavernRuntimeWorkspace.allowBuilds?.sharp, false,
@@ -56,9 +69,9 @@ assert.equal(tavernRuntimeWorkspace.allowBuilds?.sharp, false,
 const runtimeLock = parse(await text('docker/runtime/tavern/pnpm-lock.yaml'));
 assert.ok(runtimeLock.importers?.['.'], 'Committed Tavern runtime dependency closure');
 assert.equal(Object.hasOwn(versions, 'ecosystem'), false,
-  'Tavern profile follows the native 3.2 bundle set; no distribution ecosystem list');
-assert.match(tavernDockerfile, /baf74b9d60d55404bd2553113c1e8f585afa5c5a/u,
-  'Tavern source is pinned to the 3.2 commit');
+  'Tavern profile follows the native bundle set; no distribution ecosystem list');
+assert.ok(tavernDockerfile.includes(`git fetch --depth=1 origin ${versions.tavern.commit} `),
+  'Tavern source is pinned to the recorded commit');
 assert.match(tavernDockerfile, /scripts\/seed-tavern-plugins\.mjs/u,
   'Tavern bundled plugin seed script is shipped in the image');
 assert.equal(await present('docker/profiles/web/pnpm-lock.yaml'), false,
@@ -67,11 +80,11 @@ const tavernLockText = await text('docker/profiles/tavern/pnpm-lock.yaml');
 const tavernLock = parse(tavernLockText);
 assert.ok(tavernLock.importers?.['.'], 'Committed Tavern profile lock required; use explicit bootstrap workflow, review and commit its artifact');
 assert.equal(relativeLinkCount(tavernLockText), 0, 'Tavern lock link versions must be absolute; run scripts/normalize-locks.mjs');
-assert.doesNotMatch(tavernLockText, /node-addon-system-(?:linux|darwin|win32)-/u,
+assert.doesNotMatch(tavernLockText, /(?:node-addon-system|libreoffice-kit)-(?:linux|darwin|win32)-/u,
   'Tavern lock must not contain architecture-specific overrides');
 assert.doesNotMatch(tavernLockText, /dsh-tavern-wrongbook|dsh-tavern-knock-knock|narrative-anchor/u,
   'Tavern lock carries no removed ecosystem packages');
-for (const name of ['dsh-asset-library', 'dsh-tavern-stage']) {
+for (const name of ['dsh-asset-library', 'dsh-tavern-stage', 'dsh-tavern-tts']) {
   assert.match(tavernLockText, new RegExp(`\\n      ${name}:\\n`, 'u'),
     `Tavern lock includes native package ${name}`);
 }
@@ -79,6 +92,10 @@ for (const name of ['dsh-asset-library', 'dsh-tavern-stage']) {
 // examples in separate trees so an upstream break stays local to its surface.
 async function present(path) { try { await access(join(root, path)); return true; } catch { return false; } }
 const forwardAuthManifest = JSON.parse(await text('plugins/forward-auth/package.json'));
+for (const name of ['@deepseek-ai/dsh-host-webserver', '@deepseek-ai/dsh-client-connection']) {
+  assert.equal(forwardAuthManifest.peerDependencies[name], versions.dsh.version);
+  assert.equal(packageJson.devDependencies[name], versions.dsh.version);
+}
 assert.equal(forwardAuthManifest.license, 'Apache-2.0', 'forward-auth is an original Apache-2.0 package');
 assert.ok(!forwardAuthManifest.files.includes('upstream-MIT-LICENSE'), 'forward-auth must not package upstream DSH licensing as its own');
 assert.equal(await present('plugins/forward-auth/upstream-MIT-LICENSE'), false, 'Upstream DSH MIT notice belongs under patches/dsh');
@@ -143,7 +160,7 @@ assert.match(await text('scripts/materialize-profiles.mjs'), /dependencies\['dsh
   'Tavern profile includes the native stage bundle');
 assert.match(await text('scripts/link-tavern-core.mjs'), /'sharp'/u,
   'Tavern source receives the runtime-pinned sharp dependency');
-assert.match(await text('scripts/materialize-profiles.mjs'), /dependencies\['dsh-context'\] = '0\.82\.0'/u,
+assert.match(await text('scripts/materialize-profiles.mjs'), /dependencies\['dsh-context'\] = '\d+\.\d+\.\d+'/u,
   'Web bundles a known dsh-context release');
 assert.match(webDockerfile, /pnpm --dir \/opt\/dsh\/seed\/profiles\/web install --no-frozen-lockfile/u,
   'The Web profile is resolved at build time; its digest is the reproducibility boundary');
@@ -171,7 +188,7 @@ assert.match(webDockerfile, /dsh-mnemon|seed\/skills\/caveman/u,
   'Web image carries the bundled plugin and skill profile');
 assert.match(await text('patches/dsh/patch-host.mjs'), /bundleRows\(name\)/u,
   'Managed bundle patch rows are added to the protected module set');
-assert.match(await text('patches/dsh/patch-host.mjs'), /dshTavern\?\.managedBundles/u,
+assert.match(await text('patches/dsh/patch-host.mjs'), /managed\?\.managedBundles/u,
   'Manager protects the pinned Tavern bundle set');
 assert.match(await text('scripts/materialize-state.mjs'), /managedDependencies/u,
   'State materialization restores pinned Tavern dependencies');

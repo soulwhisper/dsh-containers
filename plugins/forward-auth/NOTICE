@@ -6,15 +6,15 @@ patches/dsh/upstream-MIT-LICENSE and root NOTICE preserve the MIT notice for
 the upstream files that the distribution patches and redistributes.
 
 The exact-source patcher modifies @deepseek-ai/dsh-host-webserver,
-@deepseek-ai/dsh-plugin-manager and @deepseek-ai/dsh-app-boot 0.2.1-rc.2,
+@deepseek-ai/dsh-plugin-manager and @deepseek-ai/dsh-app-boot 0.4.0-rc.1,
 from DeepSeek Harness commit
-687f282e8625c6b8d11ff58211a90524be2e4317. Those upstream files and snippets
+a27af8b2726eccfcbdbffc1c79b5100248bb81bc. Those upstream files and snippets
 retain their MIT license, Copyright (c) 2026 DeepSeek; see
 patches/dsh/upstream-MIT-LICENSE and root NOTICE.
-Published inputs: https://unpkg.com/@deepseek-ai/dsh-host-webserver@0.2.1-rc.2/lib/index.js
-https://unpkg.com/@deepseek-ai/dsh-host-webserver@0.2.1-rc.2/lib/types/index.d.ts
-https://unpkg.com/@deepseek-ai/dsh-plugin-manager@0.2.1-rc.2/lib/index.js
-https://unpkg.com/@deepseek-ai/dsh-app-boot@0.2.1-rc.2/lib/index.js
+Published inputs: https://unpkg.com/@deepseek-ai/dsh-host-webserver@0.4.0-rc.1/lib/index.js
+https://unpkg.com/@deepseek-ai/dsh-host-webserver@0.4.0-rc.1/lib/types/index.d.ts
+https://unpkg.com/@deepseek-ai/dsh-plugin-manager@0.4.0-rc.1/lib/index.js
+https://unpkg.com/@deepseek-ai/dsh-app-boot@0.4.0-rc.1/lib/index.js
 
 Security integration contract
 -----------------------------
@@ -53,19 +53,11 @@ no local password, bootstrap admin, OIDC client or user database.
 
 The upstream DSH launch-token URL is not an authentication bypass. The gate
 rejects any request whose query contains a `token` parameter, including
-WebSocket upgrades, before the native Connection is consulted. The native
-connection's internal clean-root cookie exchange remains the only supported
-bootstrap path after the edge has supplied an allowlisted identity. Startup
-stdout may still contain the upstream launch URL; treat logs as sensitive and
-do not publish them.
-
-The native Connection requestRejection fence executes before cookie exchange.
-Native 403 stays 403. On 401 only, authenticatedUrl and authorizeIndex exchange
-a native cookie internally, with the real Host/Origin. No launch URL or token is
-returned by this package. Native TLS decides Secure. HTTP responses append
-Set-Cookie; upgrades can internally bootstrap admission without exposing
-authentication URLs, with cookies persisted by the next HTTP request. Native
-Connection owns all API/WS protocol and lifecycle behavior.
+WebSocket upgrades, before the native Connection is consulted. The bundled
+Token and remote pairing providers are disabled. For each verified request,
+Connection.admit must select the gate's owner Peer after its Host/Origin
+checks. The provider recognizes only that request's headers and socket;
+it never creates a reusable browser credential or prints login URLs.
 
 Exec readiness connects to /tmp/dsh-forward-auth-ready.sock and requires exactly
 ready followed by newline. This UID-owned mode 0600 Unix socket has no public
@@ -73,7 +65,7 @@ route; it answers only while the gate is registered and the Host has a bound
 port. Disposal removes the socket. There is no unauthenticated HTTP health
 exception.
 
-The exact-source manager patch adds this package to native protectedModules,
+The exact-source manager patch adds this package to native PROTECTED_PLUGINS,
 so row disable and bundle deselection/removal are management-required; direct
 installation/update of protected module names is denied. Rootfs packaging must
 pin host-webserver, client-connection, plugin-manager, app-boot and this package;

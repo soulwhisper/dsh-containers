@@ -1,8 +1,8 @@
 ---
-site_name: DeepSeek Harness Container
-site_url: https://soulwhisper.github.io/deepseek-harness-container/
-repo_url: https://github.com/soulwhisper/deepseek-harness-container
-repo_name: soulwhisper/deepseek-harness-container
+site_name: DeepSeek Harness Containers
+site_url: https://soulwhisper.github.io/dsh-containers/
+repo_url: https://github.com/soulwhisper/dsh-containers
+repo_name: soulwhisper/dsh-containers
 
 theme:
   name: material

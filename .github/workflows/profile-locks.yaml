@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   export-locks:
-    if: github.repository == 'soulwhisper/deepseek-harness-container'
+    if: github.repository == 'soulwhisper/dsh-containers'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

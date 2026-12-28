@@ -74,17 +74,15 @@ async function fixture(t, { native = false } = {}) {
   await fiber.await();
   const server = ctx.webServer;
   if (native) {
-    let credential;
-    ctx.provide('credentials', {
-      async modifyRecord(_key, change) {
-        const update = await change(credential);
-        if (update) credential = update;
-        return credential;
-      },
-    });
     await ctx.plugin(connection, { trustedHosts: ['dsh.example'] }).await();
   }
-  const releaseRoute = server.registerFallback((req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(req.url); });
+  const releaseRoute = server.registerFallback({
+    auth: native ? 'required' : 'anonymous',
+    handler(req, res, peer) {
+      res.writeHead(200, { 'content-type': 'text/plain', 'x-test-principal': peer?.principal.kind ?? 'anonymous' });
+      res.end(req.url);
+    },
+  });
   t.after(releaseRoute);
   return { ctx, server, port: server.port };
 }
@@ -123,10 +121,17 @@ test('identity rejects duplicate/coalesced/invalid identity and trust headers', 
 });
 
 test('actual patched Host denies first accept, all route types and every upgrade without a gate', async t => {
-  const { server, port } = await fixture(t);
+  const { ctx, server, port } = await fixture(t);
+  ctx.on('webserver/request', (req, res, next) => {
+    if (req.url === '/intercept') res.end('waterfall');
+    else return next();
+  });
   server.register({ kind: 'exact', path: '/exact', handler: (_req, res) => res.end('unguarded') });
   server.register({ kind: 'prefix', path: '/prefix', handler: (_req, res) => res.end('unguarded') });
-  for (const path of ['/', '/exact', '/prefix/child', '/unknown', '/connect?token=anything']) assert.equal((await get(port, path)).status, 503);
+  for (const path of ['/', '/intercept', '/exact', '/prefix/child', '/unknown', '/connect?token=anything']) assert.equal((await get(port, path)).status, 503);
+  const release = server.registerRequiredAccessGate({ http: () => true, upgrade: () => true });
+  assert.equal((await get(port, '/intercept')).body, 'waterfall');
+  release();
   const socket = connect(port, '127.0.0.1');
   const data = [];
   socket.on('data', chunk => data.push(chunk));
@@ -135,36 +140,33 @@ test('actual patched Host denies first accept, all route types and every upgrade
   assert.match(Buffer.concat(data).toString(), /^HTTP\/1.1 503/);
 });
 
-test('actual native Connection exchanges cookie internally and preserves Host/Origin403', async t => {
+test('native Connection selects the edge owner without issuing a login credential', async t => {
   const { ctx, server, port } = await fixture(t, { native: true });
   const admission = createAdmission(ctx.connection, configuration(baseEnvironment));
   const release = server.registerRequiredAccessGate(admission);
-  t.after(() => { release(); admission.dispose(); });
+  t.after(async () => { release(); await admission.dispose(); });
   assert.equal((await get(port)).status, 403);
   assert.equal((await get(port, '/?token=upstream', { [AUTH_HEADER]: 'stable_uid' })).status, 403, 'upstream token URL is blocked even with an edge identity');
   const allowed = await get(port, '/?clean=yes', { 'x-authentik-uid': 'stable_uid', origin: 'http://dsh.example' });
   assert.equal(allowed.status, 200);
   assert.equal(allowed.body, '/?clean=yes');
   assert.equal(allowed.headers.location, undefined);
-  assert.equal(allowed.headers['set-cookie'].length, 1);
-  const cookie = allowed.headers['set-cookie'][0].split(';')[0];
-  assert.ok(cookie.includes('='));
-  assert.doesNotMatch(allowed.body, /token=/);
-  assert.equal((await get(port, '/', { cookie })).status, 403, 'native cookie does not replace external identity');
-  const reused = await get(port, '/', { cookie, 'x-authentik-uid': 'stable_uid' });
-  assert.equal(reused.status, 200);
-  assert.equal(reused.headers['set-cookie'], undefined, 'valid native cookie is not reissued');
+  assert.equal(allowed.headers['x-test-principal'], 'owner');
+  assert.equal(allowed.headers['set-cookie'], undefined);
+  assert.equal((await get(port, '/', { cookie: 'dsh_session=untrusted' })).status, 403);
   assert.equal((await get(port, '/', { 'x-authentik-uid': 'stable_uid', origin: 'http://evil.example' })).status, 403);
   assert.equal((await get(port, '/', { 'x-authentik-uid': 'stable_uid', host: 'evil.example' })).status, 403);
-  const invalidCookie = await get(port, '/', { 'x-authentik-uid': 'stable_uid', cookie: cookie.split('=')[0] + '=invalid; unrelated=retained' });
-  assert.equal(invalidCookie.status, 200, 'invalid native cookie replaced after external admission');
+  const forged = facts('127.0.0.1');
+  assert.equal(ctx.connection.admit(forged).rejection, 401, 'a header without gate admission cannot authenticate');
+  server.register({ kind: 'exact', path: '/static', auth: 'anonymous', handler: (_req, res) => res.end('asset') });
+  assert.equal((await get(port, '/static')).status, 403);
+  assert.equal((await get(port, '/static', { [AUTH_HEADER]: 'stable_uid' })).body, 'asset');
   server.register({ kind: 'exact', path: '/cookies', handler: (_req, res) => {
     res.appendHeader('set-cookie', 'unrelated=preserved; Path=/; HttpOnly');
     res.end('cookies');
   } });
   const combined = await get(port, '/cookies', { 'x-authentik-uid': 'stable_uid' });
-  assert.equal(combined.headers['set-cookie'].length, 2, 'native cookie appended without comma-folding or dropping route cookie');
-  assert.ok(combined.headers['set-cookie'].includes('unrelated=preserved; Path=/; HttpOnly'));
+  assert.deepEqual(combined.headers['set-cookie'], ['unrelated=preserved; Path=/; HttpOnly']);
 });
 
 test('disposing a gate closes real streams/upgrades and reloading never opens fallback', async t => {
@@ -172,8 +174,8 @@ test('disposing a gate closes real streams/upgrades and reloading never opens fa
   const gate = { http: () => true, upgrade: () => true };
   const release = server.registerRequiredAccessGate(gate);
   assert.throws(() => server.registerRequiredAccessGate(gate), /already registered/);
-  server.register({ kind: 'exact', path: '/stream', handler: (_req, res) => { res.writeHead(200); res.write('stream'); } });
-  server.registerUpgrade({ path: '/ws', handler: (_req, socket) => socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: test\r\n\r\n') });
+  server.register({ kind: 'exact', auth: 'anonymous', path: '/stream', handler: (_req, res) => { res.writeHead(200); res.write('stream'); } });
+  server.registerUpgrade({ auth: 'anonymous', path: '/ws', handler: (_req, socket) => socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: test\r\n\r\n') });
   const stream = connect(port, '127.0.0.1');
   stream.write('GET /stream HTTP/1.1\r\nHost: dsh.example\r\n\r\n');
   await once(stream, 'data');
@@ -198,94 +200,51 @@ test('gate exception permanently denies until a deliberate replacement registrat
   assert.equal((await get(port)).status, 503);
 });
 
-test('admission reports fixed status reasons without exposing identity', () => {
+test('admission reports fixed status reasons without exposing identity', async t => {
+  const { ctx } = await fixture(t, { native: true });
   const config = configuration(baseEnvironment);
   const events = [];
   const response = () => ({ writeHead() {}, end() {} });
-  const connection = { requestRejection: () => undefined, authorizeIndex() {}, authenticatedUrl() {} };
-  const gate = createAdmission(connection, config, { report: event => events.push(event) });
+  const gate = createAdmission(ctx.connection, config, { report: event => events.push(event) });
   gate.http(facts('127.0.0.2'), response());
-  gate.http(facts('127.0.0.1'), response());
+  const admitted = facts('127.0.0.1');
+  gate.http(admitted, response());
   assert.deepEqual(events, [{ type: 'denied', reason: 'untrusted-peer' }, { type: 'active' }]);
-
-  const broken = [];
-  const failing = createAdmission({ requestRejection() { throw new Error('fixture'); }, authorizeIndex() {}, authenticatedUrl() {} },
-    config, { report: event => broken.push(event) });
-  assert.throws(() => failing.http(facts('127.0.0.1'), response()), /fixture/);
-  assert.deepEqual(broken, [{ type: 'broken', reason: 'native-rejection' }]);
+  const { peer } = ctx.connection.admit(admitted);
+  assert.equal(peer.principal.kind, 'owner');
+  assert.equal(ctx.connection.admit({ ...admitted, headers: { ...admitted.headers } }).rejection, 401);
+  assert.equal(ctx.connection.admit({ ...admitted, socket: { ...admitted.socket } }).rejection, 401);
+  await gate.dispose();
+  assert.equal(peer.signal.aborted, true);
+  assert.equal(ctx.connection.admit(admitted).rejection, 401);
 });
 
-test('top-level cross-site navigation is admitted; cross-site API and POST are not', () => {
-  const config = configuration(baseEnvironment);
-  const seen = [];
-  const connection = {
-    requestRejection(request) {
-      const site = request.headers['sec-fetch-site'];
-      seen.push(site);
-      return site === 'cross-site' ? 403 : undefined;
-    },
-    authorizeIndex() {},
-    authenticatedUrl() {},
-  };
-  const gate = createAdmission(connection, config);
-  const response = () => ({ writeHead() {}, end() {} });
-  const base = facts('127.0.0.1');
-  const navigation = {
-    ...base,
-    method: 'GET',
-    headers: { ...base.headers, 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' },
-  };
-  assert.equal(gate.http(navigation, response()), true);
-  const iframe = {
-    ...base,
-    method: 'GET',
-    headers: { ...base.headers, 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'iframe' },
-  };
-  assert.equal(gate.http(iframe, response()), false);
-  const api = { ...base, method: 'GET', headers: { ...base.headers, 'sec-fetch-site': 'cross-site' } };
-  assert.equal(gate.http(api, response()), false);
-  const post = { ...base, method: 'POST', headers: { ...navigation.headers } };
-  assert.equal(gate.http(post, response()), false);
-  const upgradeSocket = new EventEmitter();
-  upgradeSocket.destroy = () => {};
-  upgradeSocket.end = () => {};
-  assert.equal(gate.upgrade({ ...navigation }, upgradeSocket), false);
-  assert.deepEqual(seen, [undefined, 'cross-site', 'cross-site', 'cross-site', 'cross-site']);
+test('only top-level cross-site entry navigation is admitted; downstream headers remain intact', async t => {
+  const { ctx, server, port } = await fixture(t, { native: true });
+  const gate = createAdmission(ctx.connection, configuration(baseEnvironment));
+  const release = server.registerRequiredAccessGate(gate);
+  t.after(async () => { release(); await gate.dispose(); });
+  const navigation = { [AUTH_HEADER]: 'stable_uid', 'sec-fetch-site': 'cross-site',
+    'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
+  server.register({ kind: 'exact', path: '/', handler: (req, res) => res.end(req.headers['sec-fetch-site']) });
+  const landing = await get(port, '/', navigation);
+  assert.equal(landing.status, 200);
+  assert.equal(landing.body, 'cross-site');
+  assert.equal((await get(port, '/', { ...navigation, 'sec-fetch-dest': 'iframe' })).status, 403);
+  assert.equal((await get(port, '/api/example', navigation)).status, 403);
+  assert.equal((await get(port, '/', { ...navigation, origin: 'https://evil.example' })).status, 403);
+  const request = facts('127.0.0.1');
+  Object.assign(request.headers, navigation);
+  const target = { writeHead() {}, end() {} };
+  assert.equal(gate.http({ ...request, method: 'POST' }, target), false);
+  assert.equal(gate.upgrade({ ...request, method: 'GET' }, target), false);
 });
 
-test('minted navigation cookie reaches the dispatched request and keeps sec-fetch-site', () => {
-  const config = configuration(baseEnvironment);
-  const connection = {
-    authenticatedUrl: () => 'http://dsh.invalid/?token=fixture',
-    authorizeIndex(_request, response) {
-      response.writeHead(303, { 'set-cookie': 'dsh_session=fixture; Path=/; HttpOnly; SameSite=Strict' });
-      response.end();
-      return false;
-    },
-    requestRejection(request) {
-      return request.headers.cookie?.includes('dsh_session=fixture') ? undefined : 401;
-    },
-  };
-  const gate = createAdmission(connection, config);
-  let appended;
-  const response = { writeHead() {}, end() {}, appendHeader(name, value) { appended = [name, value]; } };
-  const base = facts('127.0.0.1');
-  const navigation = {
-    ...base,
-    method: 'GET',
-    headers: { ...base.headers, 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' },
-  };
-  assert.equal(gate.http(navigation, response), true);
-  assert.equal(navigation.headers['sec-fetch-site'], 'cross-site');
-  assert.match(navigation.headers.cookie, /(?:^|; )dsh_session=fixture(?:;|$)/u);
-  assert.equal(appended[0], 'set-cookie');
-  assert.match(appended[1], /dsh_session=fixture/u);
-});
-
-test('upgrade timers are bounded, cleared on close and cleaned on disposal', () => {
+test('upgrade timers are bounded, cleared on close and cleaned on disposal', async t => {
+  const { ctx } = await fixture(t, { native: true });
   const active = new Map();
   let sequence = 0;
-  const gate = createAdmission({ requestRejection: () => undefined, authorizeIndex() {}, authenticatedUrl() {} }, configuration(baseEnvironment), {
+  const gate = createAdmission(ctx.connection, configuration(baseEnvironment), {
     setTimer(callback, ms) { const timer = { id: ++sequence, unref() {} }; active.set(timer, { callback, ms }); return timer; },
     clearTimer(timer) { active.delete(timer); },
   });
@@ -302,7 +261,7 @@ test('upgrade timers are bounded, cleared on close and cleaned on disposal', () 
   assert.equal(active.size, 0);
   const third = socket();
   gate.upgrade(facts('127.0.0.1'), third);
-  gate.dispose();
+  await gate.dispose();
   assert.equal(third.destroyed, true);
   assert.equal(active.size, 0);
 });
@@ -346,12 +305,12 @@ test('host patch installer rejects mixed DSH runtime versions', async t => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-mixed-runtime-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const [name, version] of [
-    ['dsh-host-webserver', '0.2.1-rc.2'],
+    ['dsh-host-webserver', '0.4.0-rc.1'],
     ['dsh-plugin-manager', '0.2.2-rc.1'],
   ]) {
     const dir = join(root, 'node_modules/@deepseek-ai', name);
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, 'package.json'), JSON.stringify({ name: `@deepseek-ai/${name}`, version }));
   }
-  await assert.rejects(patchInstallation(root), /one DSH runtime version/u);
+  await assert.rejects(patchInstallation(root), /unsupported @deepseek-ai\/dsh-plugin-manager version/u);
 });

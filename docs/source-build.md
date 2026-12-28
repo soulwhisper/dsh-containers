@@ -10,7 +10,7 @@ rebuild the Tavern image. It is included in the source archive at
 tavern.tar.gz
   dsh-tavern/
     complete flizzywine/dsh-tavern source at
-    baf74b9d60d55404bd2553113c1e8f585afa5c5a
+    98203e5019c03c1979842134d690c01fd9fdee23
     (AGPL license, upstream lock, checked-in client output; routes.js is
     unchanged and hash-verified, and upstream's theme font helper is applied
     to the host theme at build time)
@@ -46,6 +46,8 @@ Web build recipe in the repository for that release. See [Build](build.md).
 
 ## Rebuild from the archive
 
+Tavern `3.7-preview.98203e50` is a commit-pinned preview, not the `v3.7` tag.
+It uses DSH `0.4.0-rc.1` at `a27af8b2726eccfcbdbffc1c79b5100248bb81bc`.
 The pinned DSH/Tavern source graph is reproducible from the distribution commit
 identified by `DSH_SOURCE_URL`; rebuild it from the independent Tavern recipe:
 
@@ -55,7 +57,7 @@ docker buildx build -f docker/tavern.Dockerfile --target tavern \
 ```
 
 The Dockerfile verifies the pinned Tavern commit, installs the committed locks
-with pnpm 11.25.0, verifies the exact route and theme hashes, applies upstream's
+with pnpm 11.28.5, verifies the exact route and theme hashes, applies upstream's
 theme font helper to the host theme, retains the full linked source and builds
 the archive. It installs no browser or desktop stack.
 
@@ -79,7 +81,7 @@ image archive.
 
 ## Locks and maintainer operations
 
-For deliberate dependency changes, regenerate the runtime lock with Node 24:
+For deliberate dependency changes, regenerate the runtime lock with Node 24.24.0:
 
 ```bash
 pnpm --dir docker/runtime/tavern install --lockfile-only --ignore-scripts

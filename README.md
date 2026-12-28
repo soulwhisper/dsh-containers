@@ -1,41 +1,26 @@
-# DeepSeek Harness Container
-
-> [!WARNING]
-> **Status: Repository archived and unmaintained (2026-11-09).**
->
-> This repository no longer supports shared, production, or Kubernetes deployment
-> of DeepSeek Harness. Pin the last published `dsh-web` / `dsh-tavern` digest
-> before shutdown; those images are retained for rollback and local, single-user
-> use only. They receive no new features, no guaranteed security updates, and no
-> upstream compatibility patches. Frozen images may contain known vulnerabilities.
->
-> Do not expose these images to untrusted networks, attach cluster credentials,
-> or run them without a human in the loop. Remote incident response, cluster
-> inspection, and remediation are out of scope; use the Hermes agent for those
-> workflows. Cluster-related issues and pull requests will not be accepted.
->
-> The local Tavern/creative workbench remains in maintenance mode. Tavern is
-> AGPL-3.0-only: retain `/opt/dsh/source/tavern.tar.gz` in the final image and
-> attach the corresponding-source archive to the final release for as long as
-> the image is distributed. Verify the final source offer with legal before
-> shutdown.
+# DeepSeek Harness Containers
 
 English | [简体中文](README.zh-CN.md)
 
 An independent, self-packaged [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) distribution for a **single shared owner behind a verified forward-auth edge**. It ships two OCI images, an independently maintained forward-auth gate, explicit state and backup boundaries, and no desktop stack.
 
-> DSH `0.2.2-rc.1` (Web) and `0.2.1-rc.2` (Tavern) are developer previews, not audited production platforms. A working login does not prove the edge, plugins, model credentials, backups or agent sandbox are safe. Never expose the native listener directly.
+> [!WARNING]
+> Both images use the DSH `0.4.0-rc.1` release candidate. Tavern is a
+> commit-pinned preview, not the upstream `v3.7` release. Neither image is
+> audited or assured for production. A working login does not prove the edge,
+> plugins, model credentials, backups or agent sandbox are safe. Never expose
+> the native listener directly.
 
 ## Images
 
 | Image | Release tag | Profile |
 | --- | --- | --- |
-| `ghcr.io/soulwhisper/dsh-web:0.2.2-rc.1-r2` | `web-0.2.2-rc.1-r2` | DSH Web rc + `dshmarket` + `dsh-context` + `dsh-mnemon` + automation/IM/sidebar/SSH/session-manager + required forward-auth |
-| `ghcr.io/soulwhisper/dsh-tavern:3.2` | `tavern-3.2` | Custom Tavern workspace + forward-auth + native manager-protected bundles |
+| `ghcr.io/soulwhisper/dsh-web:0.4.0-rc.1-r1` | `web-0.4.0-rc.1-r1` | DSH Web RC + `dshmarket` + `dsh-context` + `dsh-mnemon` + automation/IM/sidebar/SSH/session-manager + required forward-auth |
+| `ghcr.io/soulwhisper/dsh-tavern:3.7-preview.98203e50` | `tavern-3.7-preview.98203e50` | Custom Tavern workspace + required forward-auth + native manager-protected bundles including `dsh-tavern-tts` |
 
 Web images use the distribution revision (`<dsh-version>-rN` when the image
-changes without a DSH bump); Tavern follows dsh-tavern. They are
-released independently, use Node 24/glibc, run as UID/GID `1000:1000`, bind
+changes without a DSH bump); the Tavern preview identifies its upstream commit.
+They are released independently, use Node 24.24.0/glibc, run as UID/GID `1000:1000`, bind
 exactly one concrete IP on port `3080`, and use a read-only root filesystem.
 Both are built natively for `linux/amd64` and `linux/arm64` (no QEMU). The
 images contain no Chromium, GUI, X11, VNC, local password database, OIDC client
@@ -64,7 +49,7 @@ pinned. See [build](docs/build.md).
 | [Patches](docs/patches.md) | Exact-hash upstream modifications |
 | [Source build](docs/source-build.md) | Tavern corresponding source |
 | [Licensing](docs/regulations.md) | Apache/MIT/AGPL obligations |
-| [Forward-auth](docs/forward-auth.md) | Trusted-edge authentication, status logs, token URL |
+| [Forward-auth](docs/forward-auth.md) | Trusted-edge authentication, Caddy password setup and status logs |
 
 Documentation is English-only under `docs/`; the root Chinese README is a
 localized entry point, not a second docs tree.
@@ -87,7 +72,7 @@ changing a lock, patch, source commit or release tag.
 
 ## Run
 
-Production must use an inspected `@sha256:…` digest, not a mutable tag. The
+Deploy an inspected `@sha256:…` digest, not a mutable tag. The
 following is an application-side example with a pre-existing verified edge on a
 private network; it publishes no host port.
 
@@ -99,7 +84,7 @@ docker volume create dsh-web-cache
 docker volume create dsh-web-logs
 docker volume create dsh-web-backups
 
-export IMAGE=ghcr.io/soulwhisper/dsh-web:0.2.2-rc.1-r2
+export IMAGE=ghcr.io/soulwhisper/dsh-web:0.4.0-rc.1-r1
 export ALLOWED_SUBJECTS='your-stable-owner-id'
 
 docker run --detach --name dsh-web --restart unless-stopped \
@@ -146,24 +131,25 @@ rollback copies. See [data layout](docs/data-layout.md).
 
 ## Forward-auth boundary
 
-The verified edge, not this image, performs OAuth/OIDC, login, MFA, session
-validation and access policy. It must authenticate every HTTP request and
-WebSocket upgrade, remove client-supplied identity headers, set exactly one
-configured stable subject header, preserve public Host/Origin and be the only
-network peer allowed to reach DSH.
+The verified HTTPS edge authenticates every HTTP request and WebSocket upgrade,
+removes client-supplied identity headers, sets exactly one stable subject header,
+preserves public Host/Origin and is the only network peer allowed to reach DSH.
+Use an identity provider such as Authentik (`x-authentik-uid`) or Authelia
+(`Remote-User`) for SSO/MFA. For a password without an IdP, use
+[Caddy `basic_auth`](docs/forward-auth.md#caddy-basic_auth-as-an-edge) over HTTPS:
+strip `Authorization` and overwrite `X-Dsh-User` with `{http.auth.user.id}`.
 
-`@soulwhisper/dsh-forward-auth` checks the real peer CIDR and subject allowlist,
-protects assets/source/native manager, and exchanges a native
-`HttpOnly; SameSite=Strict` cookie through DSH Connection APIs. The header is
-configurable (`x-authentik-uid`, Authelia `Remote-User`, etc.); no OIDC client,
-local password, bootstrap admin or user panel is included. Missing or failed
-authentication denies routes; there is no unguarded fallback. All allowed
-subjects share one DSH owner and its files, tools, models and credentials; this
-is not multi-user isolation.
+Both profiles require `@soulwhisper/dsh-forward-auth` from the first request.
+It checks the real peer CIDR and subject allowlist before dispatch, including
+assets, source downloads and the native manager. Its `connection.authentication`
+provider returns an owner `Peer` only for verified requests. There is no DSH
+browser login, native cookie exchange, local password database, OIDC client,
+bootstrap admin or user panel. All allowed subjects share one DSH owner and its
+files, tools, models and credentials; this is not multi-user isolation.
 
-The gate also rejects any request whose query contains a `token` parameter,
-including the upstream DSH launch-token URL. Startup stdout may still contain
-that token; treat logs as sensitive. Status logs report `waiting-for-edge`,
+Missing or failed authentication denies access. There is no launch-token or QR
+fallback. The gate rejects requests with a `token` query parameter, including
+WebSocket upgrades. Treat logs as sensitive. Status logs report `waiting-for-edge`,
 `active`, rate-limited denial reasons, or `broken` with a fixed category. See
 [forward-auth](docs/forward-auth.md).
 
@@ -196,8 +182,8 @@ disruption only. This is a DSH limitation, not a Kubernetes tuning problem.
 
 Original distribution code is Apache-2.0 under [LICENSE](LICENSE). Upstream
 MIT notices are preserved in [NOTICE](NOTICE). Tavern is
-**AGPL-3.0-only**; its modified source and build recipe remain in the Tavern
-image, and authenticated users can download the corresponding-source archive
-at `/distribution/source.tar.gz`. Keep that offer available and comply with
+**AGPL-3.0-only**; retain its modified source and build recipe in the Tavern
+image at `/opt/dsh/source/tavern.tar.gz`. Authenticated users can download the
+archive at `/distribution/source.tar.gz`. Keep that offer available and comply with
 the AGPL when modifying or redistributing Tavern. See
 [regulations](docs/regulations.md) and [source build](docs/source-build.md).

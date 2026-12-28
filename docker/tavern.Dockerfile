@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
 # Independent Tavern release recipe. It intentionally shares no stage with
 # web.Dockerfile: Tavern stays on its pinned DSH/Tavern/theme/plugin graph.
-ARG NODE_IMAGE=node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea
+ARG NODE_IMAGE=node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6
 FROM ${NODE_IMAGE} AS tools
 ENV PNPM_HOME=/usr/local/share/pnpm \
     PATH=/opt/dsh/runtime/node_modules/.bin:/usr/local/share/pnpm:$PATH \
@@ -11,7 +11,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       bash bubblewrap build-essential ca-certificates curl fd-find git jq less \
       libatomic1 openssh-client procps python3 ripgrep tini unzip \
     && rm -rf /var/lib/apt/lists/* \
-    && npm install --global pnpm@11.25.0 \
+    && npm install --global pnpm@11.28.5 \
     && mkdir -p /opt/dsh /opt/dsh/seed /data/dsh /data/home \
        /cache /logs /backups /workspace \
     && chown -R 1000:1000 /data /cache /logs /backups /workspace
@@ -62,9 +62,9 @@ COPY patches/tavern /opt/dsh/patches/tavern
 WORKDIR /opt/apps/dsh-tavern
 RUN git init . \
     && git remote add origin https://github.com/flizzywine/dsh-tavern.git \
-    && git fetch --depth=1 origin baf74b9d60d55404bd2553113c1e8f585afa5c5a \
+    && git fetch --depth=1 origin 98203e5019c03c1979842134d690c01fd9fdee23 \
     && git checkout --detach FETCH_HEAD \
-    && test "$(git rev-parse HEAD)" = baf74b9d60d55404bd2553113c1e8f585afa5c5a \
+    && test "$(git rev-parse HEAD)" = 98203e5019c03c1979842134d690c01fd9fdee23 \
     && rm -rf .git \
     && node /opt/dsh/patches/tavern/patch-tavern.mjs
 
@@ -110,19 +110,19 @@ EXPOSE 3080
 USER 1000:1000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=60s --retries=3 CMD ["node", "/opt/dsh/scripts/readiness.mjs"]
 ENTRYPOINT ["/usr/bin/tini", "--", "/opt/dsh/scripts/entrypoint.sh"]
-LABEL org.opencontainers.image.source="https://github.com/soulwhisper/deepseek-harness-container" \
+LABEL org.opencontainers.image.source="https://github.com/soulwhisper/dsh-containers" \
       org.opencontainers.image.vendor="soulwhisper" \
-      io.github.soulwhisper.distribution.version="0.2.1-rc.2-r2"
+      io.github.soulwhisper.distribution.version="0.4.0-rc.1-r1"
 
 FROM tavern-application AS tavern
 ARG IMAGE_REVISION
 ENV DSH_PROFILE=tavern \
     DSH_SOURCE_ARCHIVE=/opt/dsh/source/tavern.tar.gz \
-    DSH_SOURCE_URL=https://github.com/soulwhisper/deepseek-harness-container/tree/${IMAGE_REVISION}
+    DSH_SOURCE_URL=https://github.com/soulwhisper/dsh-containers/tree/${IMAGE_REVISION}
 COPY --from=tavern-build /opt/dsh /opt/dsh
 COPY --from=tavern-build /opt/apps/dsh-tavern /opt/apps/dsh-tavern
 RUN test "${#IMAGE_REVISION}" -eq 40 && test -z "$(printf '%s' "$IMAGE_REVISION" | tr -d '0-9a-f')"
 LABEL org.opencontainers.image.title="DeepSeek Harness Tavern with forward-auth" \
-      org.opencontainers.image.version="3.2" \
+      org.opencontainers.image.version="3.7-preview.98203e50" \
       org.opencontainers.image.licenses="Apache-2.0 AND MIT AND AGPL-3.0-only" \
-      io.github.soulwhisper.dsh-tavern.commit="baf74b9d60d55404bd2553113c1e8f585afa5c5a"
+      io.github.soulwhisper.dsh-tavern.commit="98203e5019c03c1979842134d690c01fd9fdee23"

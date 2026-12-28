@@ -1,19 +1,20 @@
-# DeepSeek Harness Container
+# DeepSeek Harness Containers
 
 [English](README.md) | 简体中文
 
 面向 **已验证 forward-auth 入口之后的单一共享 owner**，自行打包的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 发行版。提供两个 OCI 镜像、独立维护的 forward-auth gate、明确的状态/备份边界，不包含桌面栈。
 
-> DSH `0.2.2-rc.1`（Web）与 `0.2.1-rc.2`（Tavern）仍是 developer preview，不是经过安全审计的生产平台。登录成功不代表入口、插件、模型凭据、备份或 Agent 沙箱已安全。不要直接暴露原生监听端口。
+> [!WARNING]
+> 两个镜像都使用 DSH `0.4.0-rc.1` 候选版本。Tavern 是固定到指定提交的预览版，不是上游 `v3.7` 正式版。两者均未经安全审计，不保证适用于生产环境。登录成功不代表入口、插件、模型凭据、备份或 Agent 沙箱已安全。不要直接暴露原生监听端口。
 
 ## 镜像
 
 | 镜像 | Release 标签 | Profile |
 | --- | --- | --- |
-| `ghcr.io/soulwhisper/dsh-web:0.2.2-rc.1-r2` | `web-0.2.2-rc.1-r2` | DSH Web rc + `dshmarket` + `dsh-context` + `dsh-mnemon` + 自动化/IM/侧栏/SSH/会话管理 + 必需 forward-auth |
-| `ghcr.io/soulwhisper/dsh-tavern:3.2` | `tavern-3.2` | 自定义 Tavern workspace + forward-auth + 原生且受 manager 保护的 bundle |
+| `ghcr.io/soulwhisper/dsh-web:0.4.0-rc.1-r1` | `web-0.4.0-rc.1-r1` | DSH Web RC + `dshmarket` + `dsh-context` + `dsh-mnemon` + 自动化/IM/侧栏/SSH/会话管理 + 必需 forward-auth |
+| `ghcr.io/soulwhisper/dsh-tavern:3.7-preview.98203e50` | `tavern-3.7-preview.98203e50` | 自定义 Tavern workspace + 必需 forward-auth + 受 manager 保护的原生 bundle（含 `dsh-tavern-tts`） |
 
-Web 镜像使用 distribution revision（DSH 版本不变时以 `-rN` 区分镜像变更），Tavern 跟随 dsh-tavern；两者独立发版。镜像使用 Node 24/glibc、UID/GID `1000:1000`、单一具体 IP 的 `3080` 监听和只读根文件系统。Web 镜像会 seed Caveman、RTK skill，安装 RTK OSS binary，并在可写的 Web profile 中打包 `dsh-context`、`dsh-mnemon`、自动化、IM、侧栏、SSH 与会话管理插件。`/data/memory` 是持久记忆目录；插件代码与 `/data/dsh` profile 可替换。Tavern 使用独立、不继承 Web 的配方，完全不接收这些资产。forward-auth bundle 与 Tavern 固定管理的 bundle 受 manager 保护。Web 不提交 runtime/profile lock，部署应使用发布 digest；Tavern 仍保持固定。详见 [build](docs/build.md)。
+Web 镜像使用 distribution revision（DSH 版本不变时以 `-rN` 区分镜像变更），Tavern 预览版以对应的上游提交标识；两者独立发版。镜像使用 Node 24.24.0/glibc、UID/GID `1000:1000`、单一具体 IP 的 `3080` 监听和只读根文件系统。Web 镜像会 seed Caveman、RTK skill，安装 RTK OSS binary，并在可写的 Web profile 中打包 `dsh-context`、`dsh-mnemon`、自动化、IM、侧栏、SSH 与会话管理插件。`/data/memory` 是持久记忆目录；插件代码与 `/data/dsh` profile 可替换。Tavern 使用独立、不继承 Web 的配方，不继承这些 Web 资产。forward-auth bundle 与 Tavern 固定管理的 bundle 受 manager 保护。Web 不提交 runtime/profile lock，部署应使用发布 digest；Tavern 仍保持固定。详见 [build](docs/build.md)。
 
 ## 文档
 
@@ -30,7 +31,7 @@ Web 镜像使用 distribution revision（DSH 版本不变时以 `-rN` 区分镜�
 | [Patches](docs/patches.md) | 精确哈希上游补丁 |
 | [Source build](docs/source-build.md) | Tavern 对应源码与重建配方 |
 | [Licensing](docs/regulations.md) | Apache/MIT/AGPL 义务 |
-| [Forward-auth](docs/forward-auth.md) | trusted-edge 认证、状态日志、token URL |
+| [Forward-auth](docs/forward-auth.md) | 可信入口认证、Caddy 密码配置与状态日志 |
 
 `docs/` 仅维护英文文档；根目录中文 README 是本地化入口，不建立第二套文档树。
 
@@ -50,7 +51,7 @@ docker buildx build -f docker/tavern.Dockerfile --platform linux/amd64 --target 
 
 ## 运行
 
-生产环境必须使用核验过的 `@sha256:…` digest，而不是可变 tag。以下为应用侧示例：已验证入口已存在于私网，容器不发布宿主端口。
+部署时应使用核验过的 `@sha256:…` digest，而不是可变 tag。以下为应用侧示例：已验证入口已存在于私网，容器不发布宿主端口。
 
 ```bash
 docker network create --subnet 172.30.80.0/24 dsh-private
@@ -60,7 +61,7 @@ docker volume create dsh-web-cache
 docker volume create dsh-web-logs
 docker volume create dsh-web-backups
 
-export IMAGE=ghcr.io/soulwhisper/dsh-web:0.2.2-rc.1-r2
+export IMAGE=ghcr.io/soulwhisper/dsh-web:0.4.0-rc.1-r1
 export ALLOWED_SUBJECTS='your-stable-owner-id'
 
 docker run --detach --name dsh-web --restart unless-stopped \
@@ -102,11 +103,11 @@ docker run --detach --name dsh-web --restart unless-stopped \
 
 ## Forward-auth 边界
 
-OAuth/OIDC、登录、MFA、会话校验和访问策略由已验证入口负责，**不是**镜像内的 OIDC 客户端。入口必须认证每个 HTTP 请求与 WebSocket upgrade，删除客户端提交的身份头，设置唯一、可配置的稳定 subject header，保留公开 Host/Origin，并成为唯一可访问 DSH 的网络 peer。
+可信 HTTPS 入口必须认证每个 HTTP 请求与 WebSocket upgrade，删除客户端提交的身份头，设置唯一、稳定的 subject header，保留公开 Host/Origin，并成为唯一可访问 DSH 的网络 peer。需要单点登录或 MFA 时，可使用 Authentik（`x-authentik-uid`）或 Authelia（`Remote-User`）。不使用 IdP 时，可在 HTTPS 入口启用 [Caddy `basic_auth`](docs/forward-auth.md#caddy-basic_auth-as-an-edge)，移除 `Authorization`，并用 `{http.auth.user.id}` 覆盖 `X-Dsh-User`。
 
-`@soulwhisper/dsh-forward-auth` 检查真实 peer CIDR 与 subject allowlist，保护静态资源、源码和原生 manager，并通过 DSH Connection API 换取原生 `HttpOnly; SameSite=Strict` cookie。header 可配置（Authentik `x-authentik-uid`、Authelia `Remote-User` 等）；镜像不包含 OIDC client、本地密码、bootstrap admin 或用户面板。认证缺失或失败时路由保持拒绝，不会退回无保护监听。所有允许 subject 共享一个 DSH owner 的文件、工具、模型与凭据，不是多用户隔离。
+两个 profile 从首个请求起都必须经过 `@soulwhisper/dsh-forward-auth`。插件在路由分发前检查真实 peer CIDR 与 subject allowlist，保护静态资源、源码和原生 manager。其 `connection.authentication` provider 仅为验证通过的请求返回 owner `Peer`。浏览器无需再登录 DSH，也不交换 DSH 原生 cookie。镜像不包含 OIDC client、本地密码库、bootstrap admin 或用户面板。所有允许的 subject 共享一个 DSH owner 的文件、工具、模型与凭据，不是多用户隔离。
 
-gate 还会拒绝任何查询字符串包含 `token` 的请求，包括 upstream DSH launch-token URL 和 WebSocket upgrade。启动日志仍可能包含该 token；必须把容器日志视为敏感数据。状态日志会报告 `waiting-for-edge`、`active`、限速的拒绝原因，或固定分类的 `broken`。详见 [forward-auth](docs/forward-auth.md)。
+认证缺失或失败时拒绝访问，不提供启动令牌或二维码登录后备路径。gate 拒绝任何查询字符串包含 `token` 的请求，包括 WebSocket upgrade。必须把容器日志视为敏感数据。状态日志会报告 `waiting-for-edge`、`active`、限速的拒绝原因，或固定分类的 `broken`。详见 [forward-auth](docs/forward-auth.md)。
 
 ## 发布与自动化
 

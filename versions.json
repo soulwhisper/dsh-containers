@@ -1,42 +1,40 @@
 {
   "schemaVersion": 2,
-  "distribution": "0.2.2-rc.1-r2",
+  "distribution": "0.4.0-rc.1-r1",
   "registry": "ghcr.io/soulwhisper",
   "release": {
     "web": {
-      "tag": "web-0.2.2-rc.1-r2",
+      "tag": "web-0.4.0-rc.1-r1",
       "image": "dsh-web"
     },
     "tavern": {
-      "tag": "tavern-3.2",
+      "tag": "tavern-3.7-preview.98203e50",
       "image": "dsh-tavern"
     }
   },
   "node": {
-    "version": "24.22.1",
-    "image": "node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea",
-    "metadata": "https://registry-1.docker.io/v2/library/node/manifests/24.22.1-trixie-slim"
+    "version": "24.24.0",
+    "image": "node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6",
+    "metadata": "https://registry-1.docker.io/v2/library/node/manifests/24.24.0-trixie-slim"
   },
-  "pnpm": "11.25.0",
+  "pnpm": "11.28.5",
   "dsh": {
-    "version": "0.2.1-rc.2",
-    "commit": "687f282e8625c6b8d11ff58211a90524be2e4317"
+    "version": "0.4.0-rc.1",
+    "commit": "a27af8b2726eccfcbdbffc1c79b5100248bb81bc"
   },
-  "market": "1.73.12",
+  "market": "1.89.1",
   "tavern": {
     "repository": "https://github.com/flizzywine/dsh-tavern.git",
-    "version": "3.2",
-    "commit": "baf74b9d60d55404bd2553113c1e8f585afa5c5a",
-    "routesSha256": "51ce479f0e1cc17b50301233c6dbe01595f716841baeb3c1fce3e6f8b5a874cf",
+    "version": "3.7-preview.98203e50",
+    "commit": "98203e5019c03c1979842134d690c01fd9fdee23",
+    "routesSha256": "7350d378c01cb4dbff297817c1ad0f779736e107d8b222361f4490fa55c183ff",
+    "originSha256": "7917896f418b0423e08a62a81f266b62237d5059c85e09792694269f61d2a1bb",
     "theme": {
       "package": "@deepseek-ai/dsh-client-ui-theme",
-      "version": "0.2.1-rc.2",
+      "version": "0.4.0-rc.1",
       "indexSha256": "1adf59906ab10e91765d96f3e42268b0b7669f921c4baf4021a3057894cf3000",
-      "clientSha256": "f9915fb53d5f156e75291e63be66c80e607a82bfd03c7d583e0a12ebef5a6cb8"
+      "clientSha256": "3dc6070bf3dbd7e2350bf4405fe2ec50ff0c15541d9b7f8d7f0930bf3073fde9"
     },
-    "upstreamTag": "v3.2"
-  },
-  "webDsh": {
-    "version": "0.2.2-rc.1"
+    "upstreamTag": "v3.7"
   }
 }

@@ -40,6 +40,7 @@ export const gateDeclarations = `
 /** Synchronous pre-dispatch admission; false means the gate owns rejection. */
 export interface RequiredAccessGate {
     http(request: IncomingMessage, response: ServerResponse): boolean;
+    authorizationHeaders?(request: IncomingMessage): IncomingMessage['headers'];
     upgrade(request: IncomingMessage, socket: Duplex): boolean;
 }
 `;

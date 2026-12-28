@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createServer } from 'node:net';
+import { get } from 'node:https';
 import { chromium } from 'playwright';
 
 const images = process.argv.slice(2);
@@ -41,7 +42,55 @@ async function docker(args, input, allowFailure = false) {
   });
 }
 
-async function browserSmoke(authority, restart) {
+// The password provider runs outside DSH, exactly like an SSO gateway.
+const caddy = 'caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0';
+async function passwordEdge(name, address, port, appIP) {
+  const username = 'smoke-owner-uid';
+  const password = randomBytes(24).toString('hex');
+  const hashed = await docker(['run', '--rm', '-i', '--network', 'none', '--entrypoint', 'caddy',
+    caddy, 'hash-password', '--bcrypt-cost', '4'], `${password}\n`);
+  const config = `{
+  admin off
+  skip_install_trust
+  auto_https disable_redirects
+}
+https://dsh.smoke.test:8443 {
+  tls internal
+  basic_auth {
+    ${username} ${hashed.stdout.trim()}
+  }
+  reverse_proxy ${appIP}:3080 {
+    header_up -Authorization
+    header_up X-Authentik-Uid {http.auth.user.id}
+  }
+}`;
+  await start(name, caddy, address, ['--publish', `127.0.0.1:${port}:8443`,
+    '--tmpfs', '/config:rw,nosuid,nodev,mode=1777,size=16m', '--entrypoint', '/bin/sh'],
+  ['-c', 'printf "%s" "$1" | caddy run --config - --adapter caddyfile', 'caddy', config]);
+  const probe = (path, auth) => new Promise((resolve, reject) => {
+    const request = get({ hostname: '127.0.0.1', servername: 'dsh.smoke.test', port, path,
+      // Only this disposable local CA is untrusted by the runner.
+      rejectUnauthorized: false, auth, headers: { Host: `dsh.smoke.test:${port}`, 'X-Authentik-Uid': username },
+    }, response => { response.resume(); resolve(response.statusCode); });
+    request.setTimeout(5_000, () => request.destroy());
+    request.on('error', reject);
+  });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      if (await probe('/') !== 401) throw new Error('Missing password did not fail closed');
+      break;
+    } catch (error) {
+      if (attempt >= 30 || !error.code) throw new Error('Password edge did not return a challenge');
+      await sleep(250);
+    }
+  }
+  for (const path of ['/', '/api/pluginInventory/list', '/api/remote.mux']) {
+    if (await probe(path, `${username}:wrong`) !== 401) throw new Error('Bad password accepted');
+  }
+  return { username, password };
+}
+
+async function browserSmoke(authority, restart, httpCredentials) {
   let browser;
   let stage = 'launch';
   let boot = 0;
@@ -53,6 +102,8 @@ async function browserSmoke(authority, restart) {
       '--host-resolver-rules=MAP dsh.smoke.test 127.0.0.1', '--no-proxy-server',
     ] });
     const context = await browser.newContext({
+      httpCredentials: httpCredentials && { ...httpCredentials, origin: `https://${authority}` },
+      ignoreHTTPSErrors: Boolean(httpCredentials),
       // The test edge MUST discard this forged client identity before injecting its verified one.
       extraHTTPHeaders: { 'x-authentik-uid': 'forged-browser-uid' },
     });
@@ -84,8 +135,7 @@ async function browserSmoke(authority, restart) {
       }, 60_000);
       page.on('websocket', observe);
     });
-    let nativeCookie;
-    for (boot = 0; boot < 2; boot++) {
+    for (boot = 0; boot < (restart ? 2 : 1); boot++) {
       if (boot === 1) {
         stage = 'restart';
         await page.goto('about:blank');
@@ -99,7 +149,7 @@ async function browserSmoke(authority, restart) {
       stage = 'navigation';
       // Subscribe before navigation, including after a real container restart.
       const connected = waitConnected();
-      const navigation = page.goto(`http://${authority}/`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+      const navigation = page.goto(`${httpCredentials ? 'https' : 'http'}://${authority}/`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
       const [response] = await Promise.all([navigation, connected]);
       lastStatus = response?.status() ?? 0;
       lastJavascript = javascript;
@@ -107,14 +157,7 @@ async function browserSmoke(authority, restart) {
       stage = 'client-boot';
       if (response?.status() !== 200 || javascript === 0 || pageErrors !== 0) throw new Error('Client boot failed');
       if (new URL(page.url()).searchParams.has('token')) throw new Error('Token escaped to browser URL');
-      stage = 'cookie';
-      const cookies = await context.cookies();
-      const cookie = cookies.find(item => item.httpOnly && item.sameSite === 'Strict');
-      if (!cookie) throw new Error('Native browser cookie missing');
-      if (boot === 0) nativeCookie = `${cookie.name}=${cookie.value}`;
-      else if (`${cookie.name}=${cookie.value}` !== nativeCookie || response.headers()['set-cookie']) {
-        throw new Error('Native browser session did not survive restart');
-      }
+      if (response.headers()['set-cookie']) throw new Error('Unexpected application login credential');
       stage = 'render';
       if (!(await page.locator('body').innerText()).trim()) throw new Error('Client did not render');
       stage = 'sidebar';
@@ -122,7 +165,7 @@ async function browserSmoke(authority, restart) {
       if ((await page.locator('body').innerText()).includes('[dsh-better-sidebar]')) throw new Error('Sidebar mount error');
     }
   } catch {
-    throw new Error(`Real browser client boot/native-cookie/mux check failed at ${stage} (boot ${boot + 1}, status ${lastStatus}, scripts ${lastJavascript}, pageerrors ${lastErrors}); raw browser output withheld`);
+    throw new Error(`Real browser ${httpCredentials ? 'password' : 'SSO'}/mux check failed at ${stage} (boot ${boot + 1}, status ${lastStatus}, scripts ${lastJavascript}, pageerrors ${lastErrors}); raw browser output withheld`);
   } finally {
     await browser?.close();
   }
@@ -209,7 +252,10 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 try {
   for (const [index, image] of images.entries()) {
     network = `${prefix}-${index}`;
-    await docker(['image', 'inspect', image]); // Require the caller to build/pull explicitly.
+    const inspect = await docker(['image', 'inspect', '--format', '{{.Id}} {{.Config.User}}', image]);
+    const [imageId, user] = inspect.stdout.trim().split(' ');
+    if (!/^sha256:[0-9a-f]{64}$/u.test(imageId) || user !== '1000:1000') throw new Error('Unexpected candidate ID or user');
+    console.log(`Testing ${image} (${imageId})`);
     // A normal bridge is required: Docker refuses to publish ports on an
     // --internal network. The app needs registry egress for market installs.
     const subnet = await createSmokeNetwork(network);
@@ -228,22 +274,26 @@ try {
     const helperArgs = ['--entrypoint', 'node'];
     const helperCommand = ['-e', 'setInterval(() => {}, 60000)'];
     const publicPort = await freeLoopbackPort();
-    await start(edge, image, null, ['--entrypoint', 'node', '--publish', `127.0.0.1:${publicPort}:8080`],
+    await start(edge, imageId, null, ['--entrypoint', 'node', '--publish', `127.0.0.1:${publicPort}:8080`],
       ['--input-type=module', '-e', edgeSource, JSON.stringify({ host: appIP, port: 3080, uid: 'smoke-owner-uid', header: 'x-authentik-uid' })]);
     const edgeState = JSON.parse((await docker(['inspect', edge])).stdout)[0];
     const edgeIP = edgeState.NetworkSettings.Networks[network].IPAddress;
     if (!edgeIP) throw new Error('Docker did not assign the smoke edge address');
     const authority = `dsh.smoke.test:${publicPort}`;
-    await start(attacker, image, attackerIP, helperArgs, helperCommand);
-    await start(app, image, appIP, [
+    const passwordPort = await freeLoopbackPort();
+    const passwordIP = hostAddress(subnet, 5);
+    const passwordAuthority = `dsh.smoke.test:${passwordPort}`;
+    const credentials = await passwordEdge(`${network}-password`, passwordIP, passwordPort, appIP);
+    await start(attacker, imageId, attackerIP, helperArgs, helperCommand);
+    await start(app, imageId, appIP, [
       '--mount', `type=volume,source=${stateVolume},target=/data/dsh`,
       '--mount', `type=volume,source=${workspaceVolume},target=/workspace`,
       '--env', `DSH_HOST=${appIP}`, '--env', 'DSH_PORT=3080',
       '--env', `DSH_PUBLIC_URL=http://${authority}`,
-      '--env', `DSH_TRUSTED_HOSTS=${authority}`,
+      '--env', `DSH_TRUSTED_HOSTS=${authority},${passwordAuthority}`,
       '--env', 'DSH_FORWARD_AUTH_HEADER=x-authentik-uid',
       '--env', 'DSH_FORWARD_AUTH_ALLOWED_SUBJECTS=smoke-owner-uid',
-      '--env', `DSH_FORWARD_AUTH_TRUSTED_PROXY_CIDRS=${edgeIP}/32`,
+      '--env', `DSH_FORWARD_AUTH_TRUSTED_PROXY_CIDRS=${edgeIP}/32,${passwordIP}/32`,
       '--env', 'DSH_FORWARD_AUTH_MAX_CONNECTION_SECONDS=20',
     ]);
     await awaitReady(app);
@@ -257,11 +307,12 @@ try {
       await awaitReady(app);
       await execute(app, 'runtime');
     });
+    await browserSmoke(passwordAuthority, undefined, credentials);
     const boot = await docker(['logs', app], undefined, true);
     if (/failed to import|skipping profile bundle|failed to activate/iu.test(`${boot.stdout}\n${boot.stderr}`)) {
       throw new Error('Runtime reported a profile/plugin import or activation failure; raw logs withheld');
     }
-    console.log(`PASS image ${index + 1}: forward-auth rejection, protected manager, plugin install/reinstall, real browser/sidebar, persistent native cookie, mux, expiry, PTY, profile/source imports`);
+    console.log(`PASS ${imageId}: forward-auth and HTTPS password, protected manager, plugin install/reinstall, real browser/sidebar, restart, mux, expiry, PTY, profile/source imports`);
     await cleanup();
   }
 } catch (error) {

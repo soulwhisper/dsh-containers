@@ -18,7 +18,7 @@ for (const name of await readdir(`${runtime}/node_modules/@deepseek-ai`)) {
   // Platform-specific native addon packages differ by architecture; keeping
   // them out of profile overrides makes the generated workspace identical on
   // amd64 and arm64. The base node-addon-system package stays protected.
-  if (/-(?:linux|darwin|win32)-(?:x64|arm64|arm|ia32)$/u.test(name)) continue;
+  if (/-(?:linux|darwin|win32)-(?:x64|arm64|arm|ia32)(?:-glibc)?$/u.test(name)) continue;
   overrides[`@deepseek-ai/${name}`] = link(`@deepseek-ai/${name}`);
 }
 overrides['@soulwhisper/dsh-forward-auth'] = link('@soulwhisper/dsh-forward-auth');
@@ -36,25 +36,26 @@ for (const profile of ['web', 'tavern'].filter(name => !process.env.DSH_BUILD_PR
   workspace.overrides = overrides;
   if (profile === 'web') {
     dependencies.dshmarket = link('dshmarket');
-    dependencies['dsh-context'] = '0.82.0';
-    dependencies['dsh-mnemon'] = '0.5.41';
-    dependencies['@michengai/dsh-automation'] = '1.0.18';
-    dependencies['@xmanrui/dsh-im'] = '5.8.0';
-    dependencies['dsh-better-sidebar'] = '0.30.1';
-    dependencies['@linxin666/dsh-ssh'] = '0.4.15';
-    dependencies['dsh-session-manager'] = '0.7.5';
+    dependencies['dsh-context'] = '0.101.1';
+    dependencies['dsh-mnemon'] = '1.0.8';
+    dependencies['@michengai/dsh-automation'] = '1.2.5';
+    dependencies['@xmanrui/dsh-im'] = '5.16.1';
+    dependencies['dsh-better-sidebar'] = '0.37.0';
+    dependencies['@linxin666/dsh-ssh'] = '0.4.41';
+    dependencies['dsh-session-manager'] = '0.8.5';
     bundles.push('dshmarket', 'dsh-context', 'dsh-mnemon', '@michengai/dsh-automation', '@xmanrui/dsh-im', 'dsh-better-sidebar', '@linxin666/dsh-ssh', 'dsh-session-manager');
     await cp(`${root}profiles/web/cordis.patch.yml`, join(dir, 'cordis.patch.yml'));
     await cp(`${root}profiles/web/compatibility.json`, join(dir, 'compatibility.json'));
   } else {
-    dependencies['dsh-better-sidebar'] = '0.28.0';
+    dependencies['dsh-better-sidebar'] = '0.36.0';
     dependencies['dsh-dream-skin'] = `link:${source}/tavern-plugin/packages/dsh-dream-skin`;
     dependencies['dsh-tavern-plugin'] = `link:${source}/tavern-plugin`;
     dependencies['dsh-tavern-remote'] = `link:${source}/tavern-plugin/packages/dsh-tavern-remote`;
     dependencies['dsh-asset-library'] = `link:${source}/tavern-plugin/packages/dsh-asset-library`;
     dependencies['dsh-tavern-stage'] = `link:${source}/tavern-plugin/packages/dsh-tavern-stage`;
+    dependencies['dsh-tavern-tts'] = `link:${source}/tavern-plugin/packages/dsh-tavern-tts`;
     bundles.push('dsh-better-sidebar', 'dsh-dream-skin', 'dsh-tavern-plugin', 'dsh-tavern-remote',
-      'dsh-asset-library', 'dsh-tavern-stage');
+      'dsh-asset-library', 'dsh-tavern-stage', 'dsh-tavern-tts');
     manifest.dshTavern = {
       source, dataRoot: '/data/dsh/profile-data/tavern/data', host: 'cli',
       dshVersion: versions.dsh.version, managedBundles: [...bundles],
@@ -62,7 +63,8 @@ for (const profile of ['web', 'tavern'].filter(name => !process.env.DSH_BUILD_PR
     };
     await cp(`${source}/cordis.patch.yml`, join(dir, 'cordis.patch.yml'));
     await mkdir(join(dir, 'patches'), { recursive: true });
-    await cp(`${source}/patches/dsh-better-sidebar@0.28.0.patch`, join(dir, 'patches/dsh-better-sidebar@0.28.0.patch'));
+    const patch = `patches/dsh-better-sidebar@${dependencies['dsh-better-sidebar']}.patch`;
+    await cp(join(source, patch), join(dir, patch));
   }
   await writeFile(join(dir, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
   await writeFile(join(dir, 'pnpm-workspace.yaml'), YAML.stringify(workspace));

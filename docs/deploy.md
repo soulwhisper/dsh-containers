@@ -1,13 +1,17 @@
 # Deployment
 
 The examples are application-side only. They do not install Authentik, Authelia,
-the verified edge, TLS termination, DNS or a model provider. The edge remains
-responsible for OIDC/MFA, removing client-supplied identity headers, injecting
-exactly one stable subject header, preserving public Host/Origin, and forwarding
-WebSocket upgrades.
+Caddy, TLS termination, DNS or a model provider. The verified HTTPS edge must
+authenticate every HTTP request and WebSocket upgrade, remove client-supplied
+identity headers, inject exactly one stable subject header, preserve public
+Host/Origin and forward upgrades. For password access without an IdP, configure
+[Caddy `basic_auth`](forward-auth.md#caddy-basic_auth-as-an-edge) to strip
+`Authorization` and set `X-Dsh-User` to `{http.auth.user.id}`. Both images
+still require the forward-auth plugin from the first request.
 
-Pin an inspected `@sha256:…` digest in production. The tags in the examples
-match `versions.json` but are not a substitute for digest pinning.
+Pin an inspected `@sha256:…` digest. The tags in the examples match
+`versions.json` but are not a substitute for digest pinning. The DSH release
+candidate and Tavern preview carry no production assurance.
 
 ## Before you deploy
 
@@ -15,7 +19,7 @@ match `versions.json` but are not a substitute for digest pinning.
 | --- | --- |
 | Verified edge with a stable subject | DSH trusts only the configured peer CIDR and header |
 | Concrete listener IP | `DSH_HOST` must be one container/Pod IP, never a VIP or wildcard |
-| Public HTTPS URL | Used for `DSH_PUBLIC_URL`, native cookies and the Tavern Origin fence |
+| Public HTTPS URL | Used for `DSH_PUBLIC_URL` and the native Host/Origin and Tavern Origin checks |
 | Separate Web/Tavern homes | They must never share a live `/data` or `/workspace` |
 | Encrypted backup target | State includes credentials, attachments and conversations |
 | Pinned image digest | Tags are mutable; production identity must be a digest |
@@ -134,9 +138,10 @@ edge, IdP, model provider or sandbox works.
 Native TLS is optional but recommended for the edge-to-DSH leg when it crosses an
 untrusted network. Mount the certificate and key read-only, readable by subject
 1000, set both `DSH_TLS_CERT` and `DSH_TLS_KEY`, and configure the edge to verify
-the backend. Changing the native listener between HTTP and HTTPS changes the
-native cookie identity; expect reauthentication. `DSH_PUBLIC_URL` alone enables
-neither TLS nor a `Secure` cookie.
+the backend. `DSH_PUBLIC_URL` alone does not enable TLS. The edge owns browser
+authentication. DSH does not issue a browser login cookie; its
+`connection.authentication` provider returns an owner `Peer` only for a request
+verified by the gate. Neither launch tokens nor QR pairing are alternatives.
 
 ## First publication
 

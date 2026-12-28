@@ -1,8 +1,7 @@
 # syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
 # Independent Web release recipe. It intentionally shares no stage with
-# tavern.Dockerfile: Web follows the 0.2.2 line and its plugins while Tavern
-# stays pinned to its own DSH/Tavern/theme graph.
-ARG NODE_IMAGE=node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea
+# tavern.Dockerfile: Web plugins remain independent of the Tavern source tree.
+ARG NODE_IMAGE=node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6
 FROM ${NODE_IMAGE} AS tools
 ENV PNPM_HOME=/usr/local/share/pnpm \
     PATH=/opt/dsh/runtime/node_modules/.bin:/usr/local/share/pnpm:$PATH \
@@ -12,7 +11,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       bash bubblewrap build-essential ca-certificates curl fd-find git jq less \
       libatomic1 openssh-client procps python3 ripgrep tini unzip \
     && rm -rf /var/lib/apt/lists/* \
-    && npm install --global pnpm@11.25.0 \
+    && npm install --global pnpm@11.28.5 \
     && mkdir -p /opt/dsh /opt/dsh/seed /data/dsh /data/home \
        /data/memory /cache /logs /backups /workspace \
     && chown -R 1000:1000 /data /cache /logs /backups /workspace
@@ -142,13 +141,13 @@ EXPOSE 3080
 USER 1000:1000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=60s --retries=3 CMD ["node", "/opt/dsh/scripts/readiness.mjs"]
 ENTRYPOINT ["/usr/bin/tini", "--", "/opt/dsh/scripts/entrypoint.sh"]
-LABEL org.opencontainers.image.source="https://github.com/soulwhisper/deepseek-harness-container" \
+LABEL org.opencontainers.image.source="https://github.com/soulwhisper/dsh-containers" \
       org.opencontainers.image.vendor="soulwhisper" \
-      io.github.soulwhisper.distribution.version="0.2.2-rc.1-r2"
+      io.github.soulwhisper.distribution.version="0.4.0-rc.1-r1"
 
 FROM web-application AS web
 USER root
-RUN npm install --global --ignore-scripts @mnemon-dev/mnemon@0.2.13 \
+RUN npm install --global --ignore-scripts @mnemon-dev/mnemon@1.0.0 \
     && /usr/local/bin/mnemon --version
 USER 1000:1000
 ENV DSH_PROFILE=web
@@ -157,5 +156,5 @@ COPY docker/skills/ /opt/dsh/distribution-source/docker/skills/
 COPY --from=web-build /usr/local/bin/rtk /usr/local/bin/rtk
 COPY --from=web-build /usr/local/share/rtk /usr/local/share/rtk
 LABEL org.opencontainers.image.title="DeepSeek Harness Web rc with dshmarket, dsh-context, memory and plugins" \
-      org.opencontainers.image.version="0.2.2-rc.1-r2" \
+      org.opencontainers.image.version="0.4.0-rc.1-r1" \
       org.opencontainers.image.licenses="Apache-2.0 AND MIT"

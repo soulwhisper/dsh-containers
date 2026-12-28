@@ -32,14 +32,15 @@ availability. -->
 
 - [ ] No image or release-tag change
 - [ ] Web image/tag updated: `web-<distribution>` / `dsh-web:<distribution>`
-- [ ] Tavern image/tag updated: `tavern-<tavern-version>` / `dsh-tavern:<tavern-version>`
+- [ ] Tavern image/tag updated: `tavern-<tavern-version>` / `dsh-tavern:<tavern-version>` (preview `3.7-preview.98203e50` identifies commit `98203e50`, not an upstream `v3.7` tag)
 - [ ] `versions.json` version, commit, hashes, release tag and docs move together
 
 ## Checklist
 
 - [ ] Human review requested; no `automerge` or direct push to `main`
 - [ ] No secrets, UIDs, credentials or private keys in code, logs or images
-- [ ] Forward-auth remains mandatory and fails closed; no OIDC/bootstrap/password fallback; header/CIDR changes follow `docs/forward-auth.md` and include an upstream launch-token URL test
+- [ ] Forward-auth fails closed: every HTTP request and WebSocket upgrade requires edge approval via verified SSO or HTTPS `basic_auth`; no DSH login, token or QR fallback
+- [ ] Header/CIDR changes follow `docs/forward-auth.md` and test that a launch-token URL cannot bypass the edge
 - [ ] Upstream exact-hash patches and theme hashes were re-based deliberately, not loosened
 - [ ] README/docs/NOTICE/AGPL corresponding-source statements remain accurate
 - [ ] No unrelated dependency or version churn

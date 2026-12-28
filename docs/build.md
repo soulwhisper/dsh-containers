@@ -7,7 +7,8 @@ from the checkout; the Dockerfiles still copy `plugins/forward-auth` explicitly.
 The build context is the repository root. Web and Tavern have independent,
 non-inheriting recipes: `docker/web.Dockerfile` and `docker/tavern.Dockerfile`.
 There is no shared `docker/Dockerfile`, no shared final stage, and no Web/Tavern
-multi-stage dependency.
+multi-stage dependency. Both use Node `24.24.0`, pnpm `11.28.5`, Cordis `4.3.0`
+and the same `versions.json` DSH pin (`dsh.version` = `0.4.0-rc.1`).
 
 ## Build locally
 
@@ -25,12 +26,12 @@ Use the native architecture matching the runner or host. CI builds
 
 | Target | Result |
 | --- | --- |
-| `web` | Final Web image: DSH 0.2.2-rc.1 + bundled Web plugins + required forward-auth |
-| `tavern` | Final Tavern image: pinned source workspace + native profile bundles |
+| `web` | Final Web image: DSH 0.4.0-rc.1 + bundled Web plugins + required forward-auth |
+| `tavern` | Final Tavern image: 3.7-preview.98203e50 source workspace + native profile bundles + required forward-auth |
 | `web-application` | Web-only final-stage base; never shared with Tavern |
 | `tavern-application` | Tavern-only final-stage base; never shared with Web |
 | `profile-locks` | Maintainer-only Tavern lock export; the Web profile deliberately has no committed lock |
-| `runtime-build` | Patched runtime dependency closure; Web rc.1 and Tavern rc.2 are separate |
+| `runtime-build` | Independent patched runtime dependency closures for Web and Tavern, both on DSH 0.4.0-rc.1 |
 | `distribution-source` | Image-specific whitelisted build/source payload |
 | `tavern-source` | Pinned Tavern checkout plus exact-hash route/theme verification |
 
@@ -39,7 +40,10 @@ Use the native architecture matching the runner or host. CI builds
 There is no supported image that uses the Web UI without forward-auth. The
 `web` and `tavern` targets always combine the patched Host with the required
 gate; removing only the plugin leaves every HTTP and WebSocket route at 503.
-Do not add a pass-through gate or disable the Host patch in a public image.
+Both IdP login and [Caddy HTTPS password access](forward-auth.md#caddy-basic_auth-as-an-edge)
+use this same gate and its `connection.authentication` provider. Neither uses
+a DSH browser cookie, launch token or QR pairing. Do not add a pass-through
+gate or disable the Host patch in a public image.
 
 A user who specifically does not want this forward-auth adapter has two
 unsupported options:
@@ -51,9 +55,9 @@ unsupported options:
   check, release tag and smoke coverage; the current image cannot be converted
   by deleting a bundle.
 - Keep the patched Host and supply a **custom gate plugin** implementing the
-  synchronous `http`/`upgrade` access-gate ABI. This is a plugin and must be
-  installed as a required bundle with manager protection. It is not shipped or
-  supported here.
+  synchronous `http`/`upgrade` access-gate ABI and a `connection.authentication`
+  provider for verified requests. It must be installed as a required bundle
+  with manager protection. It is not shipped or supported here.
 
 Both options are application forks, not configuration switches. See
 [Authentication](forward-auth.md) for the supported boundary.
@@ -126,14 +130,14 @@ same script owner.
 
 ### Upstream tracking
 
-The Web image follows upstream DSH through Renovate's `dsh-web-upstream`
-group. A DSH bump remains a coupled change: update `versions.json`, the Web
-recipe/profile (and `webDsh`), exact-hash patch anchors and release
-documentation together. The Web runtime/profile is intentionally build-resolved;
-Tavern separately keeps its runtime/profile locks. Do not float DSH itself or
-weaken a patch hash to make a bump pass.
-The Tavern image follows `flizzywine/dsh-tavern` independently and keeps its
-pinned source/theme pins.
+Both images use the single `dsh` entry in `versions.json`. A DSH bump remains
+a coupled change: update the version and commit, both recipes and profiles,
+exact-hash patch anchors and release documentation together. The Web
+runtime/profile is intentionally build-resolved; Tavern separately keeps its
+runtime/profile locks. Do not float DSH itself or weaken a patch hash to make
+a bump pass. Tavern tracks `flizzywine/dsh-tavern` independently and pins
+source and theme files. `3.7-preview.98203e50` identifies the source commit,
+not a `v3.7` release tag.
 
 Market-installed Web plugins are user-owned and track their upstream releases
 through the plugin manager; their reviewed build approvals are preserved as
@@ -142,7 +146,7 @@ profile state. The Web plugin set is installed at image-build time.
 ### Build-resolved Web inputs
 
 The Web runtime and profile deliberately have **no committed lock**. `versions.json`
-pins the Web DSH rc and `dshmarket`; the plugin recipe pins the initial
+pins the shared DSH RC and `dshmarket` `1.89.1`; the plugin recipe pins the initial
 plugin releases used to build the image. Caveman and RTK are resolved from
 their latest release tags at build time:
 
@@ -171,7 +175,8 @@ use a clean builder when you deliberately want to refresh build inputs; release
 CI builds on clean runners.
 
 The only required startup entry is `distribution-forward-auth`. On Tavern, the
-native 3.2 bundle set listed in `dshTavern.managedBundles` is immutable in the
+preview's native bundles in `dshTavern.managedBundles`, including
+`dsh-better-sidebar` `0.36.0` and `dsh-tavern-tts`, are immutable in the
 same sense as forward-auth: the manager refuses disable/remove operations and
 the startup materializer restores missing manifest entries and seed links.
 Web-only bundled plugins and skills are removable and are not protected by the

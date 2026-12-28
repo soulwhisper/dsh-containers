@@ -2,9 +2,9 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "github>soulwhisper/renovate-config",
-    "github>soulwhisper/deepseek-harness-container//.renovate/customManagers.json",
-    "github>soulwhisper/deepseek-harness-container//.renovate/groups.json",
-    "github>soulwhisper/deepseek-harness-container//.renovate/packageRules.json"
+    "github>soulwhisper/dsh-containers//.renovate/customManagers.json",
+    "github>soulwhisper/dsh-containers//.renovate/groups.json",
+    "github>soulwhisper/dsh-containers//.renovate/packageRules.json"
   ],
   "ignorePaths": [
     "docs/**",

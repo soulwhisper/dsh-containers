@@ -5,7 +5,7 @@ import { configuration, createAdmission } from './admission.mjs';
 import { registerSource } from './source.mjs';
 
 export const name = 'distribution-forward-auth';
-export const inject = ['webServer', 'connection'];
+export const inject = ['webServer', 'connection', 'connection:authentication'];
 export const readinessPath = '/tmp/dsh-forward-auth-ready.sock';
 
 const STATUS_INTERVAL_MS = 60_000;
@@ -131,7 +131,7 @@ export async function apply(ctx) {
       disposed = true;
       // Reset admission before any asynchronous cleanup. Never restore a native listener.
       release();
-      admission.dispose();
+      await admission.dispose();
       for (const socket of probes) socket.destroy();
       await new Promise(resolve => server.close(() => resolve()));
       if (ownsPath) try { await unlink(readinessPath); } catch (error) { if (error.code !== 'ENOENT') throw error; }

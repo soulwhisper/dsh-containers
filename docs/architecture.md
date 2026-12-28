@@ -7,10 +7,10 @@ boundary, and which repository changes are allowed to affect which upstream.
 
 | Image | Release tag | Profile | Purpose |
 | --- | --- | --- | --- |
-| `ghcr.io/soulwhisper/dsh-web:0.2.2-rc.1-r2` | `web-0.2.2-rc.1-r2` | DSH Web rc, `dshmarket`, `dsh-context`, `dsh-mnemon`, automation/IM/sidebar/SSH/session-manager, required forward-auth | General DSH Web with owner-approved community plugins |
-| `ghcr.io/soulwhisper/dsh-tavern:3.2` | `tavern-3.2` | Custom Tavern workspace, forward-auth, native bundles | Dedicated Tavern instance |
+| `ghcr.io/soulwhisper/dsh-web:0.4.0-rc.1-r1` | `web-0.4.0-rc.1-r1` | DSH Web RC, `dshmarket`, `dsh-context`, `dsh-mnemon`, automation/IM/sidebar/SSH/session-manager, required forward-auth | General DSH Web with owner-approved community plugins |
+| `ghcr.io/soulwhisper/dsh-tavern:3.7-preview.98203e50` | `tavern-3.7-preview.98203e50` | Custom Tavern workspace, required forward-auth, native bundles including `dsh-tavern-tts` | Dedicated Tavern preview instance |
 
-Both images use Node 24/glibc, UID/GID `1000:1000`, `tini`, a read-only root
+Both images use DSH `0.4.0-rc.1`, Node 24.24.0/glibc, UID/GID `1000:1000`, `tini`, a read-only root
 filesystem, and a native DSH listener on port `3080`. They are built natively for
 `linux/amd64` and `linux/arm64`; there is no QEMU path. Each final image has its
 own Dockerfile (`web.Dockerfile` / `tavern.Dockerfile`), own runtime closure and
@@ -26,22 +26,25 @@ distribution build inputs, not installed dependencies or user data. See
 
 ```mermaid
 flowchart LR
-    B[Browser] -->|HTTPS + IdP session| E[Verified edge<br/>OIDC / MFA / policy]
+    B[Browser] -->|HTTPS| E[Verified edge<br/>IdP or Caddy basic_auth]
     E -->|preserved Host and Origin<br/>exactly one subject header| D[DSH native listener]
     D --> G[forward-auth required gate]
     G --> R[DSH routes, assets,<br/>source download and manager]
-    D -->|shared owner| S[Sessions, files,<br/>credentials, models]
+    G -->|verified request| P[connection.authentication]
+    P -->|owner Peer| S[Sessions, files,<br/>credentials, models]
 ```
 
-The edge performs OAuth/OIDC login, MFA, session validation and access policy.
-It must remove client-supplied identity headers and inject exactly one configured
-subject header.
+The edge performs authentication and access policy. It can use an IdP for
+OAuth/OIDC, MFA and session validation, or Caddy `basic_auth` over HTTPS for
+password access. It must remove client-supplied identity headers and inject
+exactly one configured subject header. Caddy strips `Authorization` and sets
+`X-Dsh-User` to `{http.auth.user.id}`.
 
-The local plugin enforces the real TCP peer CIDR and identity header on every
-HTTP request and WebSocket upgrade. It covers static assets, source downloads and
-the native manager. A clean authenticated index request exchanges a native
-`HttpOnly; SameSite=Strict` cookie inside the process; no launch token is returned
-in a URL.
+The local plugin enforces the real TCP peer CIDR and subject allowlist from the
+first HTTP request and on every WebSocket upgrade. It covers static assets,
+source downloads and the native manager. Its `connection.authentication`
+provider returns an owner `Peer` only for the request verified by the gate.
+There is no browser DSH login, cookie exchange, launch-token or QR fallback.
 
 The gate is mandatory. If the plugin is missing, unloaded or fails validation,
 the Host has no unguarded route. The edge must still restrict network reachability
@@ -58,7 +61,7 @@ surface.
 | `patches/dsh/` | Host gate, startup audit, manager policy | DSH host/manager/app-boot files and exact anchors |
 | `patches/market/` | Market-to-native-manager bridge | dshmarket artifact and one anchor |
 | `patches/tavern/` | Tavern route/theme verification and upstream installer font helper | Tavern route/theme sources; route and theme hashes |
-| `plugins/forward-auth/` | Own authentication plugin, notices, native Connection exchange | This package's API contract and DSH Connection APIs |
+| `plugins/forward-auth/` | Required header gate, notices, owner `Peer` provider | This package's API contract and DSH `connection.authentication` |
 | `docker/` | Independent Web/Tavern Dockerfiles, runtime closures and profile workspaces; only Tavern has a committed lock | Build graph, Node/native ABI, pnpm lock format |
 | `scripts/` | Build, state migration, readiness and verification | Maintenance tooling; not a separate runtime |
 | `test/` | Behavioral and packaging regressions | Test harness only |

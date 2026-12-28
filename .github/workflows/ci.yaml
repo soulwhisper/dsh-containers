@@ -53,7 +53,7 @@ jobs:
           # deploy examples, scaffold scripts and non-critical dotfiles are
           # deliberately excluded; .dockerignore is the one dotfile exception
           # because it changes the build context itself.
-          if grep -Eq '^(docker/|patches/|plugins/|versions\.json$|package\.json$|pnpm-lock\.yaml$|LICENSE$|NOTICE$|README\.md$|README\.zh-CN\.md$|docs/(source-build|regulations)\.md$|\.dockerignore$|\.github/workflows/ci\.yaml$|scripts/(entrypoint\.sh|materialize-state\.mjs|materialize-profiles\.mjs|floating-bundles\.mjs|normalize-locks\.mjs|finalize-profile\.mjs|readiness\.mjs|link-tavern-core\.mjs|seed-tavern-plugins\.mjs)$)' <<< "$files"; then
+          if grep -Eq '^(docker/|patches/|plugins/|versions\.json$|package\.json$|pnpm-lock\.yaml$|LICENSE$|NOTICE$|README\.md$|README\.zh-CN\.md$|docs/(source-build|regulations)\.md$|\.dockerignore$|\.github/workflows/ci\.yaml$|scripts/(entrypoint\.sh|materialize-state\.mjs|materialize-profiles\.mjs|floating-bundles\.mjs|normalize-locks\.mjs|finalize-profile\.mjs|readiness\.mjs|link-tavern-core\.mjs|seed-tavern-plugins\.mjs)$|scripts/(smoke|verify-runtime|verify-addon|verify-edge)\.mjs$)' <<< "$files"; then
             echo 'images=true' >> "$GITHUB_OUTPUT"
           else
             echo 'images=false' >> "$GITHUB_OUTPUT"
@@ -73,13 +73,13 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
 
       - name: Install locked test dependencies
         shell: bash
         run: |
           set -euo pipefail
-          npm install --global --ignore-scripts pnpm@11.25.0
+          npm install --global --ignore-scripts pnpm@11.28.5
           pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Validate source and behavioral tests
@@ -112,13 +112,13 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
 
       - name: Install smoke dependencies
         shell: bash
         run: |
           set -euo pipefail
-          npm install --global --ignore-scripts pnpm@11.25.0
+          npm install --global --ignore-scripts pnpm@11.28.5
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm exec playwright install --with-deps chromium
 

@@ -4,6 +4,7 @@ description: >
   Use when changing, building, verifying or releasing this DeepSeek Harness
   container distribution. Records the Web/Tavern optional-asset boundary,
   user-removable plugin ownership, build-resolved Web inputs and CI verification.
+  Trigger on "DSH container release", "DSH 容器升级" or "发布酒馆镜像".
 ---
 # DSH distribution maintenance
 
@@ -60,7 +61,7 @@ directory is seeded into the Web image as user-facing skills.
   automation, IM, sidebar, SSH and session-manager plugins, plus the Caveman
   skill seed and RTK OSS binary. `/data/memory` is durable user memory.
 - The Tavern image owns none of those Web assets. Its profile keeps the native
-  Tavern 3.2 bundle set only.
+  Tavern bundle set only.
 - Web and Tavern have independent Dockerfiles (`web.Dockerfile`,
   `tavern.Dockerfile`), runtime closures and final application stages
   (`web-application`, `tavern-application`). Do not reintroduce a shared
@@ -97,7 +98,7 @@ directory is seeded into the Web image as user-facing skills.
   active skills nor skill source files.
 - The repository maintainer skill under `.agents/` is excluded from the Docker
   build context and must never appear in either image.
-- Do not add a distribution ecosystem list back. Keep Tavern on the native 3.2
+- Do not add a distribution ecosystem list back. Keep Tavern on the native
   bundle set and do not move those packages into the Web bundled path.
 - Do not add state-migration cleanup for removed ecosystem bundles. Each install
   is presumed clean; a generic obsolete-package list risks deleting user-owned
@@ -114,19 +115,20 @@ directory is seeded into the Web image as user-facing skills.
 
 ## Tavern native bundle set
 
-The Tavern profile uses the native `flizzywine/dsh-tavern` 3.2 bundles, not a
+The Tavern profile uses the native `flizzywine/dsh-tavern` preview bundles, not a
 distribution-maintained ecosystem list:
 
 | Package | Note |
 | --- | --- |
-| `dsh-better-sidebar` 0.28.0 | Native bundle; pinned patch for thread history |
+| `dsh-better-sidebar` 0.36.0 | Native bundle; upstream DSH 0.4 patch |
 | `dsh-dream-skin` | Native bundle linked from the source |
 | `dsh-tavern-plugin` | Native bundle linked from the source |
 | `dsh-tavern-remote` | Native bundle linked from the source |
 | `dsh-asset-library` | Native bundle linked from the source |
 | `dsh-tavern-stage` | Native bundle linked from the source |
+| `dsh-tavern-tts` | Native bundle linked from the source |
 
-`dsh-tavern-image` 3.4.0 is bundled inside the Tavern source and installed by
+`dsh-tavern-image` 3.17.60+bundled.5 is bundled inside the Tavern source and installed by
 `scripts/seed-tavern-plugins.mjs` into Tavern `data/plugins`; it is not a
 profile package. Do not add `dsh-tavern-comfy` or `dsh-tavern-image` back to the
 profile. The authoritative version is
@@ -147,10 +149,10 @@ replacing the native SVG/thumbnail decode path.
 
 ## Tavern version bumps and Renovate PRs
 
-`versions.tavern.version` is the upstream **release tag** without the `v`, not
-the upstream in-tree `package.json` version. Upstream publishes npm from the
-tag (v3.2 → 3.2). Keep the release-tag identity for the image, OCI label and
-release tag.
+`versions.tavern.upstreamTag` tracks the latest reviewed release. Use its
+version without `v` for a tagged source. An explicitly reviewed preview uses
+`<base>-preview.<short-sha>` for the image, OCI label and release tag. Resolve
+and pin that commit, never publish a preview as the upstream release.
 
 A Tavern bump is a coupled pin update. A version-only Renovate PR is
 intentionally incomplete and must not be merged.
@@ -167,6 +169,7 @@ intentionally incomplete and must not be merged.
 3. Check `bin/theme-font-limit.mjs`, `config/dsh-compatibility.json`,
    the native bundle list in `package.json`, and
    `tavern-plugin/packages/dsh-tavern-image-bundled/BUNDLED-VERSION.json`.
+   Check `tavern-plugin/lib/http/request-origin.js` against `originSha256`.
 4. Update every coupled surface:
    - `versions.json`: `release.tavern.tag`, `tavern.version`, `commit`,
      `routesSha256`, `upstreamTag`
@@ -225,15 +228,15 @@ Rules:
 
 - Install `dsh-context` as a normal dependency in the generated Web profile,
   not in `/opt/dsh/runtime`.
-- Add it to `dsh.profile.bundles` and the Web profile compatibility exemption
-  where its upstream `compatibility.dshReleases` map lacks the current release line.
+- Add it to `dsh.profile.bundles`. Check `engines.dsh` against the exact
+  prerelease before considering an explicit compatibility exemption.
 - Keep its runtime peers as immutable links.
 - Verify the installed package still declares `dsh.bundle` and a compatible
   current DSH release.
 - The manager must report `dsh-context` as `availability: profile`,
   `installed: true`, and `removable: true`.
-- Only `@soulwhisper/dsh-forward-auth` and the Tavern
-  `dshTavern.managedBundles` set are manager-protected. Do not add Web plugin
+- Keep the authentication boundary and the Tavern `dshTavern.managedBundles`
+  set manager-protected. Do not add optional Web plugin
   installs to the runtime and do not reintroduce `patch-host.mjs --repair`.
 - Removal by the user is intended and must persist across restarts.
 

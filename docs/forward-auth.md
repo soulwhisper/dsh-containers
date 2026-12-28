@@ -1,6 +1,6 @@
 # Authentication
 
-The authentication plugin is `@soulwhisper/dsh-forward-auth`. It is a
+Both profiles require `@soulwhisper/dsh-forward-auth` `0.3.0`. It is a
 trusted-edge **forward-auth** adapter, not an OIDC client, password database,
 bootstrap admin or multi-user system.
 
@@ -8,13 +8,16 @@ bootstrap admin or multi-user system.
 
 ```mermaid
 flowchart LR
-    B[Browser] -->|HTTPS + IdP session| E[Verified edge]
+    B[Browser] -->|HTTPS| E[Verified edge: IdP or Caddy basic_auth]
     E -->|Host, Origin, one subject header| P[forward-auth gate]
-    P -->|peer CIDR + allowlist| H[DSH native Connection]
-    H -->|HttpOnly native cookie| R[Application routes]
+    P -->|peer CIDR + allowlist| H[connection.authentication]
+    H -->|owner Peer| R[DSH connection]
 ```
 
-The edge performs login, MFA, session validation and policy. The local plugin:
+The edge authenticates every HTTP request and WebSocket upgrade. Use an IdP
+for login, MFA, session validation and policy, or
+[Caddy `basic_auth`](#caddy-basic_auth-as-an-edge) for HTTPS password access.
+The same local plugin gates both modes from the first request. It:
 
 - accepts requests only from a real peer in
   `DSH_FORWARD_AUTH_TRUSTED_PROXY_CIDRS`;
@@ -24,14 +27,16 @@ The edge performs login, MFA, session validation and policy. The local plugin:
   request headers;
 - rejects any request whose query contains a `token` parameter, including the
   upstream DSH launch-token URL and WebSocket upgrades;
-- mints the native DSH cookie through the native Connection only after the native
-  Host/Origin fence accepts the request.
+- registers a provider with `connection.authentication.register()` that
+  returns an owner `Peer` only for the specific request verified by the gate.
 
-There is no local password, bootstrap admin, admin/user panel, OIDC discovery,
-client secret, JWKS cache, login route or `auth-disabled` mode. Missing or broken
-configuration fails closed and leaves application routes denied.
+The browser does not log in to DSH or exchange a launch token for a DSH cookie.
+There is no token or QR pairing alternative. The image has no local password
+database, bootstrap admin, admin/user panel, OIDC discovery, client secret,
+JWKS cache, login route or `auth-disabled` mode. Missing or broken configuration
+fails closed and leaves application routes denied.
 
-A top-level `GET`/`HEAD` document navigation from another origin is allowed
+A top-level `GET`/`HEAD` document navigation to `/` from another origin is allowed
 through the native fence after the edge identity check, so a link from the
 homepage portal does not become a false 403. Only `Sec-Fetch-Site: cross-site`
 is relaxed for that navigation shape; Host, Origin, peer, and identity checks
@@ -70,8 +75,8 @@ Forward-auth has no OIDC first-run problem:
 - the plugin validates only local configuration;
 - the first request through the configured edge is admitted after the header
   check;
-- if the edge is not ready, requests are denied; there is no password page or
-  fallback path.
+- if the edge is not ready, requests are denied; there is no DSH password page
+  or fallback path.
 
 The plugin starts and logs `waiting-for-edge`; application data remains denied
 until a verified edge identity arrives. Direct access is never allowed.
@@ -90,7 +95,6 @@ forward-auth: state=degraded reason=untrusted-peer; request did not come from a 
 forward-auth: state=broken reason=configuration
 forward-auth: state=broken reason=webserver-contract
 forward-auth: state=broken reason=connection-contract
-forward-auth: state=broken reason=native-cookie
 forward-auth: state=broken reason=readiness
 forward-auth: state=stopped
 ```
@@ -101,9 +105,8 @@ header, which is the expected symptom of an edge/provider that is not ready or a
 request that bypassed it. Configuration/native-contract failures are reported as
 `state=broken` and fail closed.
 
-The upstream DSH startup URL can still contain a launch token in stdout. Treat
-container logs as sensitive; the gate rejects that URL as an authentication path,
-but log access itself must be restricted.
+Open the clean HTTPS edge URL, never a startup-log URL. Treat container logs as
+sensitive and restrict log access even though launch tokens cannot grant access.
 
 ## Edge examples
 
@@ -164,18 +167,23 @@ dsh.example.net {
     }
     reverse_proxy 172.30.80.3:3080 {
         header_up Host {host}
-        header_up X-Authentik-Uid {http.auth.user.id}
+        header_up -Authorization
+        header_up -X-Authentik-*
+        header_up -Remote-User
+        header_up X-Dsh-User {http.auth.user.id}
     }
 }
 ```
 
-Set `DSH_FORWARD_AUTH_HEADER=x-authentik-uid`,
+Set `DSH_FORWARD_AUTH_HEADER=X-Dsh-User`,
 `DSH_FORWARD_AUTH_ALLOWED_SUBJECTS=owner`, and
 `DSH_FORWARD_AUTH_TRUSTED_PROXY_CIDRS` to the CIDR that actually contains
 Caddy's peer address (`127.0.0.1/32` only if DSH and Caddy truly share loopback,
-otherwise the bridge/edge address). `header_up` must overwrite, not append, any
-client-supplied identity header. Exact proxy semantics vary by Caddy version;
-inspect the upstream request before exposing the listener.
+otherwise the bridge/edge address). The authenticated Caddy username must match
+the allowlist. Strip `Authorization` and client identity headers, and overwrite
+rather than append `X-Dsh-User`. Inspect the upstream request before exposing
+the listener. Use the same required plugin for Web and Tavern; all admitted
+usernames share one owner.
 
 Do not add a local password file, login page, query token or fallback route to
 the DSH image. If the Caddy edge cannot provide a stable subject or is not the

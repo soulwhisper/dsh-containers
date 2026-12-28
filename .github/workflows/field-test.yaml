@@ -46,7 +46,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
 
       - name: Install native build prerequisites
         run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends build-essential python3
@@ -55,11 +55,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npm install --global --ignore-scripts pnpm@11.25.0
-          # The image places each runtime beside /opt/dsh/plugins. The checkout
-          # has one extra directory level, so provide the same relative link
-          # for these direct-environment installs only.
-          ln -s ../plugins docker/plugins
+          npm install --global --ignore-scripts pnpm@11.28.5
           pnpm --dir docker/runtime/web install --no-frozen-lockfile --prod --store-dir /tmp/pnpm-store
           pnpm --dir docker/runtime/tavern install --frozen-lockfile --prod --store-dir /tmp/pnpm-store
 

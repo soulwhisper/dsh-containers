@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.repository == 'soulwhisper/deepseek-harness-container'
+    if: github.repository == 'soulwhisper/dsh-containers'
     runs-on: ubuntu-24.04
     outputs:
       target: ${{ steps.target.outputs.target }}
@@ -42,7 +42,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
 
       - name: Validate tag against main and versions.json
         env:
@@ -74,13 +74,13 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
 
       - name: Install smoke dependencies
         shell: bash
         run: |
           set -euo pipefail
-          npm install --global --ignore-scripts pnpm@11.25.0
+          npm install --global --ignore-scripts pnpm@11.28.5
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm exec playwright install --with-deps chromium
 
@@ -135,7 +135,7 @@ jobs:
   combine:
     name: Create multi-arch release index
     needs: [prepare, build]
-    if: github.repository == 'soulwhisper/deepseek-harness-container'
+    if: github.repository == 'soulwhisper/dsh-containers'
     permissions:
       contents: read
       packages: write
@@ -151,7 +151,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '24.22.1'
+          node-version: '24.24.0'
 
       - name: Read image metadata
         id: meta
@@ -177,7 +177,7 @@ jobs:
           client-id: ${{ secrets.APP_CLIENT_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: deepseek-harness-container
+          repositories: dsh-containers
           permission-contents: write
 
       - name: Create immutable multi-arch index

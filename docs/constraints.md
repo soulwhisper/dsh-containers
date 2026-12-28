@@ -5,7 +5,8 @@ requires an explicit design review, tests and updated pins.
 
 ## Compatibility
 
-- DSH `0.2.2-rc.1` (Web) and `0.2.1-rc.2` (Tavern) are developer previews, not audited production platforms.
+- Both images use DSH `0.4.0-rc.1`. This release candidate and the Tavern
+  `3.7-preview.98203e50` snapshot are not audited or assured for production.
 - `versions.json`, the pinned Tavern runtime/profile lock and the two independent
   Dockerfiles are the compatibility boundary. The Web profile is build-resolved
   and has no committed lock. Do not assume every upstream alpha/RC or plugin
@@ -13,8 +14,8 @@ requires an explicit design review, tests and updated pins.
 - A version-only dependency bump is incomplete. A DSH or Tavern change also
   updates source commits, exact patch hashes, the Tavern lock, release tags and
   docs.
-- The Web image follows DSH. The Tavern image follows dsh-tavern. They release
-  independently and must never share a live DSH home.
+- The Web image follows DSH. The Tavern preview pins an upstream commit, not
+  the `v3.7` tag. They release independently and must never share a live DSH home.
 
 See [Upstream patches](patches.md) for the update sequence.
 
@@ -23,17 +24,20 @@ See [Upstream patches](patches.md) for the update sequence.
 - The native DSH listener is never exposed directly. A verified edge terminates
   public TLS and authenticates every HTTP request and WebSocket upgrade.
 - `@soulwhisper/dsh-forward-auth` is a **trusted-edge header gate**, not an OIDC
-  client. It checks the real TCP peer CIDR and exactly one configured subject
-  header, then exchanges DSH's native cookie through its own Connection APIs.
+  client. From the first request it checks the real TCP peer CIDR and exactly
+  one allowlisted subject header. Its `connection.authentication` provider
+  returns an owner `Peer` only for verified requests.
 - The edge must remove client-supplied identity headers, set exactly one stable
   subject header, preserve public Host/Origin and be the only allowed peer.
+  For HTTPS password access, Caddy `basic_auth` must strip `Authorization` and
+  set `X-Dsh-User` to `{http.auth.user.id}`. The same gate remains mandatory.
 - All admitted subjects are one shared DSH owner. They share sessions, files,
   credentials, tools and model access. This is not multi-user isolation.
 - Missing, unloaded or failed forward-auth denies application routes. It must
   never fall back to an unguarded listener. There is no local password or
   bootstrap admin.
-- The upstream DSH launch-token URL is blocked by the gate. It is not an
-  authentication path.
+- There is no browser DSH login, native cookie exchange, launch-token or QR
+  fallback. The gate rejects the upstream launch-token URL.
 
 A working login does not prove the agent sandbox, model providers, plugins or
 backups are safe. Test those independently.

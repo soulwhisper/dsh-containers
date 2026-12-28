@@ -52,8 +52,8 @@ afterwards and may override them.
   General → Upload Session Log when using the official model API** if you want
   the upload; the switch persists an override in the active profile.
 - **Model credential onboarding is opt-in by default.** API-key providers and
-  model settings remain available. This is not the Authentik/forward-auth edge:
-  keep the forward-auth gate enabled; it is the access-control boundary.
+  model settings remain available. This is separate from the HTTPS edge:
+  both IdP and Caddy password access require the same forward-auth gate.
 - **Skill roots are native by default.** The preset providers discover
   `<workspace>/.dsh/skills`, `<workspace>/.agents/skills`, `$DSH_HOME/skills`
   and `$DSH_AGENTS_HOME/skills`. `DSH_SKILL_DIRS` is optional and adds extra
@@ -102,7 +102,8 @@ path. Upgrades remain manual and supervised.
 This distribution does not migrate removed Tavern ecosystem packages:
 `dsh-tavern-wrongbook`, `dsh-tavern-knock-knock` and `narrative-anchor` can
 remain in an existing profile because it is merged, not rebuilt. Start from a
-clean `/data/dsh` profile to get the native 3.2 bundle set. This discards
+clean `/data/dsh` profile to get the native `3.7-preview.98203e50` bundle set,
+including `dsh-tavern-tts`. This discards
 sessions, credentials and Tavern data in `/data/dsh`; keep the step 2 snapshot
 and move the old profile aside rather than deleting it.
 
